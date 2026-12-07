@@ -1,0 +1,37 @@
+name: Bootstrap Perfeng retained fixtures
+on: workflow_dispatch
+permissions: {}
+jobs:
+  bootstrap:
+    if: github.repository == 'stanimirivanov/registry-operations' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    steps:
+      - name: Install ORAS 1.3.0
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSLo oras.tgz https://github.com/oras-project/oras/releases/download/v1.3.0/oras_1.3.0_linux_amd64.tar.gz
+          echo '6cdc692f929100feb08aa8de584d02f7bcc30ec7d88bc2adc2054d782db57c64  oras.tgz' | sha256sum --check --status
+          tar -xzf oras.tgz oras
+      - name: Seed private disposable packages and verify payloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          printf %s "$GH_TOKEN" | ./oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for kind in argo releases; do
+            package="ghcr.io/stanimirivanov/registry-qualification-a-retained/$kind"
+            api="/users/stanimirivanov/packages/container/registry-qualification-a-retained%2F$kind"
+            tag="fixture-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            printf '%s %s\n' "$kind" "$tag" > sample
+            ./oras push "$package:$tag" sample:text/plain
+            gh api "$api" | jq -e '.visibility == "private"'
+            digest=$(./oras resolve "$package:$tag")
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            ./oras pull "$package@$digest" --output "readback-$kind"
+            cmp sample "readback-$kind/sample"
+            printf '%s@%s\n' "$package" "$digest" >> "$GITHUB_STEP_SUMMARY"
+          done
