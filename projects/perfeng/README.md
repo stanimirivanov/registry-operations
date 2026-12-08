@@ -36,7 +36,7 @@ Use explicit package grants and check their effective roles after bootstrap. The
 
 ## Promote the private qualification fixture
 
-Run the protected `qualify-candidate.yml` workflow in Perfeng Deploy. It publishes the reviewed ConfigMap-only graph to the candidate pair with the final retained package names already embedded in its Argo Applications and signed descriptor. Record the installer manifest digest (D) and the Cosign proof manifest digest (P) from that run. Operations enrolls this one D and its expected signed statement in [fixture.json](fixture.json). A change to the fixture requires review of that file, the generated manifests and the producer.
+Run the protected `qualify-candidate.yml` workflow in Perfeng Deploy. It publishes the reviewed ConfigMap-only graph to the candidate pair with the final retained package names already embedded in its Argo Applications and signed descriptor. Record the installer manifest digest (D) and the Cosign proof manifest digest (P) from that run. Operations enrolls this one D and its expected signed statement in [fixture.json](src/perfeng_promotion/fixture.json). A change to the fixture requires review of that file, the generated manifests and the producer.
 
 Dispatch **Promote synthetic Perfeng release** on protected `main` in this repository. Supply D as `descriptor` and P as `provenance`. The promotion job checks private visibility on all four packages, reads the candidate graphs by digest, checks the exact SLSA statement and verifies the builder's GitHub Actions identity and transparency evidence with Cosign. The retained Argo and release packages must already exist and grant this repository Write. Both candidate packages must grant Read.
 
@@ -44,4 +44,4 @@ The run summary lists four retained digest references after all destination mani
 
 Give the installer the retained installer and proof references. Operations approval requires its own independent recovery copy and signed decision. This qualification route has no production release selector, private signing key or installer authority.
 
-To reproduce the copy and fault-injection tests offline, put checksum-verified ORAS 1.3.0 on PATH and run `python3 -m unittest discover -s projects/perfeng -v`. Set `PERFENG_QUALIFICATION_LAYOUT` to a freshly generated Perfeng qualification OCI layout to run the same tests against the enrolled D. The offline tests substitute the signer-verification result; the protected run exercises the actual keyless identity.
+To reproduce the copy and fault-injection tests offline, put checksum-verified ORAS 1.3.0 on PATH and from `projects/perfeng` run `uv sync --locked --no-editable` and `.venv/bin/pytest -q`. Set `PERFENG_QUALIFICATION_LAYOUT` to a freshly generated Perfeng qualification OCI layout to run the same tests against the enrolled D. The offline tests substitute the signer-verification result; the protected run exercises the actual keyless identity.

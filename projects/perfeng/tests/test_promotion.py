@@ -1,14 +1,31 @@
 """Rehearse the same ORAS copy and readback path against independent OCI stores."""
 
 import base64
+import hashlib
 import json
 import os
+import subprocess
 import tempfile
 import unittest
+from importlib.resources import files
 from pathlib import Path
 from unittest.mock import patch
 
-import promotion as p
+from perfeng_promotion import Oras, promote
+
+BASE = "ghcr.io/stanimirivanov/registry-qualification-a"
+RETAINED = BASE + "-retained"
+MANIFEST = "application/vnd.oci.image.manifest.v1+json"
+EMPTY = "application/vnd.oci.empty.v1+json"
+BUNDLE = "application/vnd.dev.sigstore.bundle.v0.3+json"
+
+
+def digest(data):
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def descriptor(media, data):
+    return {"mediaType": media, "digest": digest(data), "size": len(data)}
 
 
 def wire(value):
@@ -31,7 +48,7 @@ class Layout:
         )
 
     def blob(self, media, content):
-        item = p.descriptor(media, content)
+        item = descriptor(media, content)
         (self.path / "blobs/sha256" / item["digest"][7:]).write_bytes(content)
         return item
 
@@ -39,19 +56,19 @@ class Layout:
         data = wire(
             dict(
                 schemaVersion=2,
-                mediaType=p.MANIFEST,
+                mediaType=MANIFEST,
                 config=config,
                 layers=layers,
                 **extra,
             )
         )
-        item = self.blob(p.MANIFEST, data)
+        item = self.blob(MANIFEST, data)
         self.roots.append(item)
         self.index()
         return item
 
 
-class LayoutStore(p.Oras):
+class LayoutStore(Oras):
     options = ("--oci-layout",)
     copy_options = ("--from-oci-layout", "--to-oci-layout")
 
@@ -78,13 +95,13 @@ class ReadDeadlineTests(unittest.TestCase):
                         + "time.sleep(2)\n"
                     )
                     command.chmod(0o700)
-                    reader = p.Oras()
+                    reader = Oras()
                     reader.read_timeout = 0.3
                     with (
                         patch.dict(os.environ, PATH=work),
                         self.assertRaises(TimeoutError),
                     ):
-                        reader.read(p.BASE + "/releases", "blob", p.digest(b"x"), 1)
+                        reader.read(BASE + "/releases", "blob", digest(b"x"), 1)
                     with self.assertRaises(ChildProcessError):
                         os.waitpid(int(pid_file.read_text()), os.WNOHANG)
 
@@ -94,41 +111,45 @@ class PromotionTests(unittest.TestCase):
         work = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.packages = {
             prefix + "/" + name: work / (prefix.split("/")[-1] + "-" + name)
-            for prefix in (p.BASE, p.RETAINED)
+            for prefix in (BASE, RETAINED)
             for name in ("argo", "releases")
         }
         self.store = LayoutStore(self.packages)
         layouts = {key: Layout(path) for key, path in self.packages.items()}
-        argo = layouts[p.BASE + "/argo"]
-        self.releases = layouts[p.BASE + "/releases"]
-        self.empty = self.releases.blob(p.EMPTY, b"{}")
+        argo = layouts[BASE + "/argo"]
+        self.releases = layouts[BASE + "/releases"]
+        self.empty = self.releases.blob(EMPTY, b"{}")
         if "PERFENG_QUALIFICATION_LAYOUT" in os.environ:
             # Exercise the actual independently built producer graph and statement.
             source = Path(os.environ["PERFENG_QUALIFICATION_LAYOUT"])
-            fixture = json.loads(Path(__file__).with_name("fixture.json").read_bytes())
+            fixture = json.loads(
+                files("perfeng_promotion").joinpath("fixture.json").read_bytes()
+            )
             self.selected = fixture["descriptor"]
             self.statement = fixture["statement"]
             for row in json.loads((source / "index.json").read_bytes())["manifests"]:
                 role = "releases" if row["digest"] == self.selected else "argo"
-                p.run(
-                    "oras",
-                    "cp",
-                    "--from-oci-layout",
-                    "--to-oci-layout",
-                    str(source) + "@" + row["digest"],
-                    str(self.packages[p.BASE + "/" + role])
-                    + ":source-"
-                    + row["digest"][7:],
+                subprocess.check_output(
+                    [
+                        "oras",
+                        "cp",
+                        "--from-oci-layout",
+                        "--to-oci-layout",
+                        str(source) + "@" + row["digest"],
+                        str(self.packages[BASE + "/" + role])
+                        + ":source-"
+                        + row["digest"][7:],
+                    ]
                 )
-            self.installer = p.descriptor(
-                p.MANIFEST, (source / "descriptor.json").read_bytes()
+            self.installer = descriptor(
+                MANIFEST, (source / "descriptor.json").read_bytes()
             )
             # ORAS added the installer at the destination; preserve it in the layout index.
             self.releases.roots = json.loads(
                 (self.releases.path / "index.json").read_bytes()
             )["manifests"]
         else:
-            empty = argo.blob(p.EMPTY, b"{}")
+            empty = argo.blob(EMPTY, b"{}")
             refs = {}
             for role in ("workload", "enrollment"):
                 ref = argo.manifest(
@@ -139,7 +160,7 @@ class PromotionTests(unittest.TestCase):
                         )
                     ],
                 )
-                refs[role] = p.RETAINED + "/argo@" + ref["digest"]
+                refs[role] = RETAINED + "/argo@" + ref["digest"]
             self.installer = self.releases.manifest(
                 self.releases.blob(
                     "application/vnd.perfeng.release.config.v2+json", wire(refs)
@@ -154,7 +175,7 @@ class PromotionTests(unittest.TestCase):
             self.statement = {
                 "subject": [
                     {
-                        "name": p.RETAINED + "/releases",
+                        "name": RETAINED + "/releases",
                         "digest": {"sha256": self.selected[7:]},
                     }
                 ]
@@ -173,28 +194,28 @@ class PromotionTests(unittest.TestCase):
                 },
             }
         )
-        fields = {"subject": self.installer, "artifactType": p.BUNDLE, **changes}
+        fields = {"subject": self.installer, "artifactType": BUNDLE, **changes}
         return self.releases.manifest(
-            self.empty, [self.releases.blob(p.BUNDLE, bundle)], **fields
+            self.empty, [self.releases.blob(BUNDLE, bundle)], **fields
         )["digest"]
 
     def promote(self, proof=None, verifier=lambda document, signature: None):
-        return p.promote(
+        return promote(
             self.selected, proof or self.proof, self.fixture, self.store, verifier
         )
 
     def assert_empty(self):
         for name in ("argo", "releases"):
-            self.assertEqual(self.store.tags(p.RETAINED + "/" + name), set())
+            self.assertEqual(self.store.tags(RETAINED + "/" + name), set())
 
     def test_reader_refuses_a_document_larger_than_its_declared_size(self):
         with self.assertRaisesRegex(ValueError, "exceeds synthetic fixture budget"):
-            self.store.read(p.BASE + "/releases", "manifest", self.selected, 1)
+            self.store.read(BASE + "/releases", "manifest", self.selected, 1)
 
     def test_promotes_the_four_exact_roots_and_can_repeat(self):
         refs = self.promote()
-        self.assertEqual(refs["installer"], p.RETAINED + "/releases@" + self.selected)
-        self.assertEqual(refs["provenance"], p.RETAINED + "/releases@" + self.proof)
+        self.assertEqual(refs["installer"], RETAINED + "/releases@" + self.selected)
+        self.assertEqual(refs["provenance"], RETAINED + "/releases@" + self.proof)
         self.assertEqual(
             set(refs), {"installer", "provenance", "enrollment", "workload"}
         )
@@ -202,7 +223,7 @@ class PromotionTests(unittest.TestCase):
 
     def test_refuses_unreviewed_digest_before_any_registry_access(self):
         with self.assertRaisesRegex(ValueError, "reviewed synthetic"):
-            p.promote("sha256:" + "2" * 64, self.proof, self.fixture, None, None)
+            promote("sha256:" + "2" * 64, self.proof, self.fixture, None, None)
 
     def test_mixed_subject_wrong_materials_and_bad_signature_leave_destination_empty(
         self,
@@ -228,12 +249,12 @@ class PromotionTests(unittest.TestCase):
         def lose_blob(source, value, destination, tag):
             original(source, value, destination, tag)
             if tag.endswith("-provenance"):
-                blobs = self.packages[p.RETAINED + "/releases"] / "blobs/sha256"
+                blobs = self.packages[RETAINED + "/releases"] / "blobs/sha256"
                 manifest = json.loads((blobs / value[7:]).read_bytes())
                 (blobs / manifest["layers"][0]["digest"][7:]).unlink()
 
         self.store.copy = lose_blob
-        with self.assertRaises((ValueError, p.subprocess.CalledProcessError)):
+        with self.assertRaises((ValueError, subprocess.CalledProcessError)):
             self.promote()
 
     def test_retry_after_interruption_and_reject_conflicting_existing_proof(self):
@@ -247,14 +268,14 @@ class PromotionTests(unittest.TestCase):
         self.store.copy = interrupt
         with self.assertRaisesRegex(OSError, "interrupted"):
             self.promote()
-        self.assertEqual(len(self.store.tags(p.RETAINED + "/argo")), 2)
+        self.assertEqual(len(self.store.tags(RETAINED + "/argo")), 2)
         self.store.copy = original
         self.promote()
         # Bind the proof tag to a different *valid* object to force a retention conflict.
         target = self.selected.replace(":", "-") + "-provenance"
-        original(p.BASE + "/releases", self.selected, p.RETAINED + "/releases", target)
+        original(BASE + "/releases", self.selected, RETAINED + "/releases", target)
         with self.assertRaisesRegex(ValueError, "conflicts"):
             self.promote()
         self.assertEqual(
-            self.store.resolve(p.RETAINED + "/releases", target), self.selected
+            self.store.resolve(RETAINED + "/releases", target), self.selected
         )
