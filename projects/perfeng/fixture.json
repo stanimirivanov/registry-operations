@@ -1,12 +1,12 @@
 {
-  "descriptor": "sha256:91d84cac985b63f48a63b0fcff00da83b8a1e7deb8fe7813bb7deed1362e86b8",
+  "descriptor": "sha256:0e12d0177a9f12771fdc702fafe5357c8fd1032c5859fbd45536bf7e942e0d43",
   "statement": {
     "_type": "https://in-toto.io/Statement/v1",
     "subject": [
       {
         "name": "ghcr.io/stanimirivanov/registry-qualification-a-retained/releases",
         "digest": {
-          "sha256": "91d84cac985b63f48a63b0fcff00da83b8a1e7deb8fe7813bb7deed1362e86b8"
+          "sha256": "0e12d0177a9f12771fdc702fafe5357c8fd1032c5859fbd45536bf7e942e0d43"
         }
       }
     ],
@@ -26,9 +26,21 @@
         "resolvedDependencies": [
           {
             "digest": {
-              "gitCommit": "724e1e9fd4b3374d5bb59116d8a9134916049b8f"
+              "gitCommit": "cf701902739661e490c2efe1b491f17b0e0cd1a5"
             },
             "uri": "https://github.com/stanimirivanov/perfeng-deploy.git"
+          },
+          {
+            "digest": {
+              "sha256": "8640e3fd2a399295da15cbe072e0a259548fab41d4b5efc34c7ade0eba915a4f"
+            },
+            "uri": "https://github.com/stanimirivanov/perfeng-deploy/blob/cf701902739661e490c2efe1b491f17b0e0cd1a5/qualification/input.json"
+          },
+          {
+            "digest": {
+              "sha256": "ef605200f8174e87ecfc308e52a88127543f85dd5c940dc5e92cab244b98a003"
+            },
+            "uri": "https://github.com/astral-sh/python-build-standalone/releases/download/20260929/cpython-3.12.14%2B20260929-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
           }
         ]
       },
