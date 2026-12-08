@@ -1,0 +1,88 @@
+name: Qualify retained Perfeng Argo alias
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: Seed the workload alias or move it to enrollment
+        type: choice
+        required: true
+        options: [seed, move]
+
+permissions: {}
+concurrency:
+  group: perfeng-retained-argo-alias
+  cancel-in-progress: false
+
+env:
+  PACKAGE: ghcr.io/stanimirivanov/registry-qualification-a-retained/argo
+  ALIAS: qualification-discovery
+  WORKLOAD: sha256:d22c495257be1bf0c1fb7e35b2248ac8bd331d0e45eab6d1e4404052537f0a71
+  ENROLLMENT: sha256:4a6c4d0b36c9ddc39b697f8c2ce794cc0eb1d0d7bbc9d6f271d4d071feb052c9
+  PHASE: ${{ inputs.phase }}
+
+jobs:
+  alias:
+    if: github.repository == 'stanimirivanov/registry-operations' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-oras
+      - name: Apply the fixed alias transition
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api users/stanimirivanov/packages/container/registry-qualification-a-retained%2Fargo |
+            jq -e '.visibility == "private"' >/dev/null
+          printf %s "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          tags=$(oras repo tags "$PACKAGE")
+          before=absent
+          if grep -Fxq "$ALIAS" <<< "$tags"; then
+            before=$(oras resolve "$PACKAGE:$ALIAS")
+          fi
+          case "$PHASE/$before" in
+            seed/absent|seed/"$WORKLOAD") desired=$WORKLOAD ;;
+            move/"$WORKLOAD"|move/"$ENROLLMENT") desired=$ENROLLMENT ;;
+            *) echo "Refused $PHASE from $before" >&2; exit 1 ;;
+          esac
+          if [[ "$before" != "$desired" ]]; then
+            oras tag "$PACKAGE@$desired" "$ALIAS"
+          fi
+          printf 'Requested %s on `%s:%s` from `%s` to `%s`.\n' \
+            "$PHASE" "$PACKAGE" "$ALIAS" "$before" "$desired" >> "$GITHUB_STEP_SUMMARY"
+
+  readback:
+    needs: alias
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-oras
+      - name: Independently resolve the alias and hash the manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf %s "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          case "$PHASE" in
+            seed) expected=$WORKLOAD ;;
+            move) expected=$ENROLLMENT ;;
+            *) exit 1 ;;
+          esac
+          resolved=$(oras resolve "$PACKAGE:$ALIAS")
+          [[ "$resolved" == "$expected" ]]
+          oras manifest fetch "$PACKAGE@$resolved" --output "$RUNNER_TEMP/alias-manifest"
+          printf '%s  %s\n' "${expected#sha256:}" "$RUNNER_TEMP/alias-manifest" | sha256sum --check
+          printf 'Verified `%s:%s` at `%s` with the read-only job token.\n' \
+            "$PACKAGE" "$ALIAS" "$resolved" >> "$GITHUB_STEP_SUMMARY"
