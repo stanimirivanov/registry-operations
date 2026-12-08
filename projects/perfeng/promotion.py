@@ -6,8 +6,10 @@ import hashlib
 import json
 import os
 import re
+import selectors
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 OWNER = "stanimirivanov"
@@ -56,9 +58,40 @@ def run(*args):
     return subprocess.check_output(args, timeout=90)
 
 
+def bounded_read(args, limit, timeout):
+    deadline = time.monotonic() + timeout
+    raw = bytearray()
+    with subprocess.Popen(args, stdout=subprocess.PIPE) as child:
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(child.stdout, selectors.EVENT_READ)
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not selector.select(remaining):
+                        raise TimeoutError("OCI read timed out")
+                    chunk = os.read(
+                        child.stdout.fileno(), min(65536, limit + 1 - len(raw))
+                    )
+                    if not chunk:
+                        break
+                    raw.extend(chunk)
+                    require(
+                        len(raw) <= limit, "OCI object exceeds synthetic fixture budget"
+                    )
+            status = child.wait(timeout=max(0, deadline - time.monotonic()))
+            require(status == 0, "could not read selected OCI object")
+        except subprocess.TimeoutExpired as exc:
+            raise TimeoutError("OCI read timed out") from exc
+        finally:
+            if child.poll() is None:
+                child.kill()  # Popen's context manager reaps the process on exit.
+    return bytes(raw)
+
+
 class Oras:
     """Fixed package routing in Actions; tests map the same packages to local OCI stores."""
 
+    read_timeout = 90
     options = ()
     copy_options = ()
 
@@ -68,12 +101,7 @@ class Oras:
     def read(self, package, kind, value, limit):
         args = ["oras", kind, "fetch", "--output", "-", *self.options]
         args.append(self.endpoint(package) + "@" + address(value))
-        with subprocess.Popen(args, stdout=subprocess.PIPE) as child:
-            raw = child.stdout.read(limit + 1)
-            if len(raw) > limit:
-                child.kill()
-                raise ValueError("OCI object exceeds synthetic fixture budget")
-            require(child.wait(timeout=90) == 0, "could not read selected OCI object")
+        raw = bounded_read(args, limit, self.read_timeout)
         require(digest(raw) == value, "wrong OCI object bytes")
         return raw
 

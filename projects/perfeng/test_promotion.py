@@ -6,6 +6,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import promotion as p
 
@@ -59,6 +60,33 @@ class LayoutStore(p.Oras):
 
     def endpoint(self, package):
         return str(self.packages[package])
+
+
+class ReadDeadlineTests(unittest.TestCase):
+    def test_stalled_response_is_refused_and_child_is_reaped(self):
+        with tempfile.TemporaryDirectory() as work:
+            for close_output in (False, True):
+                with self.subTest(close_output=close_output):
+                    pid_file = Path(work) / "pid"
+                    command = Path(work) / "oras"
+                    command.write_text(
+                        "#!/usr/bin/python3\n"
+                        "import os, time\n"
+                        f"open({str(pid_file)!r}, 'w').write(str(os.getpid()))\n"
+                        "os.write(1, b'x')\n"
+                        + ("os.close(1)\n" if close_output else "")
+                        + "time.sleep(2)\n"
+                    )
+                    command.chmod(0o700)
+                    reader = p.Oras()
+                    reader.read_timeout = 0.3
+                    with (
+                        patch.dict(os.environ, PATH=work),
+                        self.assertRaises(TimeoutError),
+                    ):
+                        reader.read(p.BASE + "/releases", "blob", p.digest(b"x"), 1)
+                    with self.assertRaises(ChildProcessError):
+                        os.waitpid(int(pid_file.read_text()), os.WNOHANG)
 
 
 class PromotionTests(unittest.TestCase):
@@ -158,6 +186,10 @@ class PromotionTests(unittest.TestCase):
     def assert_empty(self):
         for name in ("argo", "releases"):
             self.assertEqual(self.store.tags(p.RETAINED + "/" + name), set())
+
+    def test_reader_refuses_a_document_larger_than_its_declared_size(self):
+        with self.assertRaisesRegex(ValueError, "exceeds synthetic fixture budget"):
+            self.store.read(p.BASE + "/releases", "manifest", self.selected, 1)
 
     def test_promotes_the_four_exact_roots_and_can_repeat(self):
         refs = self.promote()
