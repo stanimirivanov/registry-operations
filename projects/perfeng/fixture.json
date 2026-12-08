@@ -1,0 +1,42 @@
+{
+  "descriptor": "sha256:91d84cac985b63f48a63b0fcff00da83b8a1e7deb8fe7813bb7deed1362e86b8",
+  "statement": {
+    "_type": "https://in-toto.io/Statement/v1",
+    "subject": [
+      {
+        "name": "ghcr.io/stanimirivanov/registry-qualification-a-retained/releases",
+        "digest": {
+          "sha256": "91d84cac985b63f48a63b0fcff00da83b8a1e7deb8fe7813bb7deed1362e86b8"
+        }
+      }
+    ],
+    "predicateType": "https://slsa.dev/provenance/v1",
+    "predicate": {
+      "buildDefinition": {
+        "buildType": "https://github.com/stanimirivanov/perfeng-deploy/release/v2/qualification-fixture",
+        "externalParameters": {
+          "target": {
+            "apiVersions": [
+              "v1"
+            ],
+            "kubeVersion": "1.35.0"
+          }
+        },
+        "internalParameters": {},
+        "resolvedDependencies": [
+          {
+            "digest": {
+              "gitCommit": "724e1e9fd4b3374d5bb59116d8a9134916049b8f"
+            },
+            "uri": "https://github.com/stanimirivanov/perfeng-deploy.git"
+          }
+        ]
+      },
+      "runDetails": {
+        "builder": {
+          "id": "https://github.com/stanimirivanov/perfeng-deploy/.github/workflows/qualify-candidate.yml@refs/heads/main"
+        }
+      }
+    }
+  }
+}

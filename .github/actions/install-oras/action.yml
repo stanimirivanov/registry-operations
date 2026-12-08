@@ -1,0 +1,13 @@
+name: Install ORAS
+description: Verify the enrolled ORAS binary archive before adding the tool to PATH.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      working-directory: ${{ runner.temp }}
+      run: |
+        curl -fsSLo oras.tgz https://github.com/oras-project/oras/releases/download/v1.3.0/oras_1.3.0_linux_amd64.tar.gz
+        echo '6cdc692f929100feb08aa8de584d02f7bcc30ec7d88bc2adc2054d782db57c64  oras.tgz' | sha256sum --check --status
+        mkdir -p registry-tools
+        tar -xzf oras.tgz -C registry-tools oras
+        echo "$RUNNER_TEMP/registry-tools" >> "$GITHUB_PATH"
