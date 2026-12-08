@@ -1,0 +1,54 @@
+{
+  "descriptor": "sha256:0e12d0177a9f12771fdc702fafe5357c8fd1032c5859fbd45536bf7e942e0d43",
+  "statement": {
+    "_type": "https://in-toto.io/Statement/v1",
+    "subject": [
+      {
+        "name": "ghcr.io/stanimirivanov/registry-qualification-a-retained/releases",
+        "digest": {
+          "sha256": "0e12d0177a9f12771fdc702fafe5357c8fd1032c5859fbd45536bf7e942e0d43"
+        }
+      }
+    ],
+    "predicateType": "https://slsa.dev/provenance/v1",
+    "predicate": {
+      "buildDefinition": {
+        "buildType": "https://github.com/stanimirivanov/perfeng-deploy/release/v2/qualification-fixture",
+        "externalParameters": {
+          "target": {
+            "apiVersions": [
+              "v1"
+            ],
+            "kubeVersion": "1.35.0"
+          }
+        },
+        "internalParameters": {},
+        "resolvedDependencies": [
+          {
+            "digest": {
+              "gitCommit": "cf701902739661e490c2efe1b491f17b0e0cd1a5"
+            },
+            "uri": "https://github.com/stanimirivanov/perfeng-deploy.git"
+          },
+          {
+            "digest": {
+              "sha256": "8640e3fd2a399295da15cbe072e0a259548fab41d4b5efc34c7ade0eba915a4f"
+            },
+            "uri": "https://github.com/stanimirivanov/perfeng-deploy/blob/cf701902739661e490c2efe1b491f17b0e0cd1a5/qualification/input.json"
+          },
+          {
+            "digest": {
+              "sha256": "ef605200f8174e87ecfc308e52a88127543f85dd5c940dc5e92cab244b98a003"
+            },
+            "uri": "https://github.com/astral-sh/python-build-standalone/releases/download/20260929/cpython-3.12.14%2B20260929-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
+          }
+        ]
+      },
+      "runDetails": {
+        "builder": {
+          "id": "https://github.com/stanimirivanov/perfeng-deploy/.github/workflows/qualify-candidate.yml@refs/heads/main"
+        }
+      }
+    }
+  }
+}
