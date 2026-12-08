@@ -1,5 +1,13 @@
-name: Bootstrap Perfeng retained fixtures
-on: workflow_dispatch
+name: Bootstrap Perfeng fixtures
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Fixture destination
+        type: choice
+        required: true
+        default: grant-test
+        options: [grant-test, retained]
 permissions: {}
 jobs:
   bootstrap:
@@ -15,20 +23,31 @@ jobs:
           curl -fsSLo oras.tgz https://github.com/oras-project/oras/releases/download/v1.3.0/oras_1.3.0_linux_amd64.tar.gz
           echo '6cdc692f929100feb08aa8de584d02f7bcc30ec7d88bc2adc2054d782db57c64  oras.tgz' | sha256sum --check --status
           tar -xzf oras.tgz oras
-      - name: Seed private disposable packages and verify payloads
+      - name: Seed synthetic fixtures and verify payloads
         env:
+          TARGET: ${{ inputs.target }}
           GH_TOKEN: ${{ github.token }}
         working-directory: ${{ runner.temp }}
         run: |
           set -euo pipefail
           printf %s "$GH_TOKEN" | ./oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          for kind in argo releases; do
-            package="ghcr.io/stanimirivanov/registry-qualification-a-retained/$kind"
-            api="/users/stanimirivanov/packages/container/registry-qualification-a-retained%2F$kind"
+          case "$TARGET" in
+            grant-test) paths=(registry-qualification-a-bootstrap/visibility) ;;
+            retained) paths=(registry-qualification-a-retained/argo registry-qualification-a-retained/releases) ;;
+            *) exit 1 ;;
+          esac
+          for path in "${paths[@]}"; do
+            kind=${path##*/}
+            package="ghcr.io/stanimirivanov/$path"
+            api="/users/stanimirivanov/packages/container/${path%/*}%2F$kind"
             tag="fixture-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
             printf '%s %s\n' "$kind" "$tag" > sample
             ./oras push "$package:$tag" sample:text/plain
-            gh api "$api" | jq -e '.visibility == "private"'
+            visibility=$(gh api "$api" --jq .visibility)
+            printf '%s visibility: %s\n' "$package" "$visibility" >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$TARGET" == retained || "$visibility" != public ]]; then
+              [[ "$visibility" == private ]]
+            fi
             digest=$(./oras resolve "$package:$tag")
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
             ./oras pull "$package@$digest" --output "readback-$kind"
