@@ -1,0 +1,66 @@
+name: Matched Perfeng DELETE control
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      publisher_run:
+        description: Successful Deploy matched-control run ID on main
+        required: true
+        type: string
+permissions: {}
+jobs:
+  control:
+    if: github.ref == 'refs/heads/main' && github.ref_protected && ((github.repository == 'stanimirivanov/perfeng-deploy' && github.event_name == 'workflow_dispatch') || (github.repository == 'stanimirivanov/registry-operations' && inputs.publisher_run != ''))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ROLE: ${{ github.repository == 'stanimirivanov/registry-operations' && 'Admin' || 'publisher' }}
+    steps:
+      - name: Require completed publisher control before Admin deletion
+        if: github.repository == 'stanimirivanov/registry-operations'
+        env:
+          RUN: ${{ inputs.publisher_run }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN" =~ ^[1-9][0-9]*$ ]]
+          gh api "repos/stanimirivanov/perfeng-deploy/actions/runs/$RUN" |
+            jq -e '.path==".github/workflows/matched-delete-control.yml" and .head_branch=="main" and .event=="workflow_dispatch" and .conclusion=="success"' >/dev/null
+          gh api "repos/stanimirivanov/perfeng-deploy/actions/runs/$RUN/jobs" |
+            jq -e 'any(.jobs[]; .conclusion=="success" and any(.steps[]; .name=="Exercise the fixed disposable marker" and .conclusion=="success"))' >/dev/null
+      - name: Exercise the fixed disposable marker
+        run: |
+          set -euo pipefail
+          umask 077
+          base=https://api.github.com/users/stanimirivanov/packages/container/registry-qualification-a-bootstrap%2Fvisibility
+          version="$base/versions/1722345915"
+          digest=sha256:e39955ebc3175076f7a278a8945d05aaa44a8252ad5fca2a0de1a9d66c8d9cec
+          gh api "${base#https://api.github.com/}" | jq -e '.visibility=="private"' >/dev/null
+          request() {
+            status=$(curl --silent --show-error --max-time 30 --request "$1" --header "Authorization: Bearer $GH_TOKEN" --dump-header headers --output body --write-out '%{http_code}' "$version")
+            id=$(awk 'tolower($1)=="x-github-request-id:" {gsub(/\r/,"",$2);print $2}' headers)
+            [[ "$id" =~ ^[a-zA-Z0-9:-]+$ ]]
+            message=$(jq -r '.message // empty' body 2>/dev/null || true)
+            case "$message" in
+              ''|'Not Found'|'Forbidden'|'Resource not accessible by integration') ;;
+              *) message='(unclassified response message)' ;;
+            esac
+            printf '%s %s %s: HTTP %s, request ID `%s` %s\n\n' "$ROLE" "$2" "$1" "$status" "$id" "$message" >> "$GITHUB_STEP_SUMMARY"
+          }
+          check_marker() {
+            [[ "$status" == 200 ]]
+            jq -e --arg d "$digest" --arg url "$version" '.id==1722345915 and .name==$d and .url==$url and .metadata.container.tags==["fixture-48046182811-1"]' body >/dev/null
+          }
+          request GET before
+          check_marker
+          request DELETE control
+          deleted=$status
+          request GET after
+          if [[ "$ROLE" == Admin ]]; then
+            [[ "$deleted" == 204 && "$status" == 404 ]]
+          else
+            [[ "$deleted" == 403 || "$deleted" == 404 ]]
+            check_marker
+          fi
