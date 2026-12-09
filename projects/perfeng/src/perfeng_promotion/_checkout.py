@@ -1,6 +1,8 @@
 """Plan the one authorized checkout graph from local content addresses."""
 
+import base64
 import json
+import subprocess
 from pathlib import Path
 
 from ._promotion import (
@@ -34,9 +36,33 @@ def _members(store, layout, selected):
     return root, checked_json(config), [root, manifest["config"], *manifest["layers"]]
 
 
+def enroll_proof(bundle):
+    """Send only the receipt-bound bundle to the fixed Operations Environment."""
+    verify_bundle(bundle)
+    subprocess.run(
+        [
+            "gh",
+            "secret",
+            "set",
+            "PERFENG_CHECKOUT_PROOF_B64",
+            "--repo",
+            "stanimirivanov/registry-operations",
+            "--env",
+            "perfeng-public-promotion",
+        ],
+        input=base64.b64encode(bundle),
+        check=True,
+        timeout=60,
+    )
+
+
+def verify_bundle(bundle):
+    require(digest(bundle) == PROOF, "proof bundle differs from the Operations receipt")
+
+
 def preview_checkout(layout: Path, bundle: bytes):
     """Return package inventories and the proof manifest without registry access."""
-    require(digest(bundle) == PROOF, "proof bundle differs from the Operations receipt")
+    verify_bundle(bundle)
     require(layout.is_dir(), "expected a local OCI layout directory")
     source = str(layout.resolve())
     store = LocalLayout()
