@@ -96,22 +96,30 @@ def inputs(layout, bundle):
     return packages, objects
 
 
-def inspect(store, catalog, package, expected_id, roots):
+def inspect(store, catalog, package, expected_id, roots, *, verify_only):
     info, rows = catalog(package)
-    if info is None:
-        require(expected_id == "absent", "reviewed package missing or inaccessible")
-        return None, {}
+    require(info is not None, f"{package}: reviewed package missing or inaccessible")
     require(
-        str(info["id"]) == expected_id, "package identity changed; review its grants"
+        str(info["id"]) == expected_id,
+        f"{package}: package identity changed; review its grants",
     )
-    require(info["visibility"] in {"private", "public"}, "unknown package visibility")
+    if verify_only:
+        require(
+            info["visibility"] in {"private", "public"},
+            f"{package}: unknown package visibility",
+        )
+    else:
+        require(
+            info["visibility"] == "private",
+            f"{package}: staging requires a private package",
+        )
     versions = validate_versions(rows, roots)
     tags = {tag for assigned in versions.values() for tag in assigned}
     require(tags == store.tags(package), "registry and package tag inventory disagree")
     for value, assigned in versions.items():
         if assigned:
             require(store.resolve(package, assigned[0]) == value, "tag digest changed")
-    return info, versions
+    return versions
 
 
 def verify_members(store, package, members):
@@ -132,11 +140,13 @@ def promote_checkout(layout, bundle, ids, store, catalog, *, verify_only=False):
 
     def snapshot(package):
         members, roots = packages[package]
-        info, versions = inspect(store, catalog, package, ids[package], roots)
-        if verify_only or (info and info["visibility"] == "public"):
+        versions = inspect(
+            store, catalog, package, ids[package], roots, verify_only=verify_only
+        )
+        if verify_only:
             require(
                 completed(versions, roots),
-                "incomplete public or verification-only package",
+                "incomplete verification-only package",
             )
         # Existing manifests are evidence for resumption only after byte readback.
         for value in versions:
@@ -150,21 +160,19 @@ def promote_checkout(layout, bundle, ids, store, catalog, *, verify_only=False):
                     *manifest["layers"],
                 ],
             )
-        return info, versions
+        return versions
 
-    missing = {package for package in packages if snapshot(package)[0] is None}
+    for package in packages:
+        snapshot(package)
     if verify_only:
         return {
             "status": "verified",
             "copied": [],
             "packages": {p: len(m) for p, (m, _) in packages.items()},
         }
-    created = {}
     copied = []
     for package, (members, roots) in packages.items():
-        if missing and package not in missing:
-            continue
-        info, versions = snapshot(package)
+        versions = snapshot(package)
         for value, tag in roots.items():
             if versions.get(value) == [tag]:
                 continue
@@ -174,33 +182,10 @@ def promote_checkout(layout, bundle, ids, store, catalog, *, verify_only=False):
                 store.push(package, item, objects[item["digest"]])
             store.push(package, root, objects[value], tag)
             copied.append(value)
-            if info is None:
-                # Bootstrap creates a package. Its new ID and effective grants
-                # must be inspected by the owner before any additional dispatch.
-                new, rows = catalog(package)
-                require(
-                    new and new["visibility"] == "private",
-                    "check new package visibility and grants",
-                )
-                require(
-                    validate_versions(rows, roots) == {value: [tag]}
-                    and store.tags(package) == {tag}
-                    and store.resolve(package, tag) == value,
-                    "unexpected bootstrap inventory",
-                )
-                verify_members(
-                    store, package, [root, manifest["config"], *manifest["layers"]]
-                )
-                created[package] = new["id"]
-                break
-    if created:
-        return {
-            "status": "review-new-packages",
-            "packageIds": created,
-            "copied": copied,
-        }
     for package, (members, roots) in packages.items():
-        _, versions = inspect(store, catalog, package, ids[package], roots)
+        versions = inspect(
+            store, catalog, package, ids[package], roots, verify_only=False
+        )
         require(completed(versions, roots), "incomplete destination version inventory")
         verify_members(store, package, members.values())
     return {

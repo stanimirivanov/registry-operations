@@ -3,11 +3,11 @@ on:
   workflow_dispatch:
     inputs:
       argo_id:
-        description: Argo package ID after owner grant review, or independently confirmed absent
+        description: Numeric ID of the existing private Argo package after owner grant review
         type: string
         required: true
       releases_id:
-        description: Releases package ID after owner grant review, or independently confirmed absent
+        description: Numeric ID of the existing private releases package after owner grant review
         type: string
         required: true
 

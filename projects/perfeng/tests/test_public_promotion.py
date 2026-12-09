@@ -135,7 +135,11 @@ def test_private_staging_refuses_either_destination_before_any_push(
         for package in IDS:
             Layout(Path(reference.endpoint(package)))
         promote_checkout(layout.path, proof, IDS, reference, reference.catalog)
-        shutil.copytree(reference.endpoint(destination), stores.endpoint(destination), dirs_exist_ok=True)
+        shutil.copytree(
+            reference.endpoint(destination),
+            stores.endpoint(destination),
+            dirs_exist_ok=True,
+        )
 
     def catalog(package):
         meta, rows = stores.catalog(package)
@@ -145,7 +149,12 @@ def test_private_staging_refuses_either_destination_before_any_push(
             meta["visibility"] = "public"
         return meta, rows
 
-    with pytest.raises(ValueError):
+    reason = (
+        "reviewed package missing or inaccessible"
+        if state == "absent"
+        else "staging requires a private package"
+    )
+    with pytest.raises(ValueError, match=f"{destination}: {reason}"):
         promote_checkout(layout.path, proof, IDS, stores, catalog)
     assert stores.writes == []
 
@@ -155,9 +164,21 @@ def test_cli_rejects_absent_instead_of_a_reviewed_id(flag):
     args = {"--argo-id": "1", "--releases-id": "2"}
     args[flag] = "absent"
     result = subprocess.run(
-        [sys.executable, "-I", "-m", "perfeng_promotion", "--promote-checkout", ".",
-         "--argo-id", args["--argo-id"], "--releases-id", args["--releases-id"]],
-        input=b"", capture_output=True, check=False,
+        [
+            sys.executable,
+            "-I",
+            "-m",
+            "perfeng_promotion",
+            "--promote-checkout",
+            ".",
+            "--argo-id",
+            args["--argo-id"],
+            "--releases-id",
+            args["--releases-id"],
+        ],
+        input=b"",
+        capture_output=True,
+        check=False,
     )
     assert result.returncode == 2
     assert flag.encode() in result.stderr
@@ -250,7 +271,6 @@ def test_registry_transport_and_referrer(checkout):
 
     port = int(os.environ["PERFENG_TEST_REGISTRY_PORT"])
     namespace = f"127.0.0.1:{port}/test-{uuid.uuid4().hex}"
-    created = set()
 
     class Registry(PublicStore):
         options = ("--plain-http",)
@@ -258,26 +278,30 @@ def test_registry_transport_and_referrer(checkout):
         def endpoint(self, package):
             return namespace + "/" + package.rsplit("/", 1)[1]
 
-        def push(self, package, item, data, tag=None):
-            super().push(package, item, data, tag)
-            if tag:
-                created.add(package)
-
     store = Registry()
 
     def catalog(package):
-        if package not in created:
-            return None, []
         return (
             {"id": int(IDS[package]), "visibility": "private"},
             [row(store.resolve(package, t), [t]) for t in store.tags(package)],
         )
 
     layout, roots, proof = checkout
-    born = promote_checkout(
-        layout.path, proof, dict.fromkeys(IDS, "absent"), store, catalog
-    )
-    assert born["packageIds"] == {ARGO: 1, RELEASES: 2}
+    # Provision one approved version in each disposable repository before staging.
+    prefix = roots["installer"]["digest"].replace(":", "-")
+    for package, role in [(ARGO, "enrollment"), (RELEASES, "installer")]:
+        subprocess.run(
+            [
+                "oras",
+                "cp",
+                "--from-oci-layout",
+                "--to-plain-http",
+                f"{layout.path}@{roots[role]['digest']}",
+                f"{store.endpoint(package)}:{prefix}-{role}",
+            ],
+            check=True,
+            timeout=90,
+        )
     assert promote_checkout(layout.path, proof, IDS, store, catalog)["packages"] == {
         ARGO: 5,
         RELEASES: 6,
@@ -310,6 +334,28 @@ def test_read_only_route_refuses_incomplete_pair_without_writing(checkout, store
             layout.path, proof, IDS, stores, stores.catalog, verify_only=True
         )
     assert not stores.writes
+
+
+def test_read_only_verification_between_visibility_changes(checkout, stores):
+    layout, _, proof = checkout
+    promote_checkout(layout.path, proof, IDS, stores, stores.catalog)
+    stores.writes.clear()
+
+    def catalog(package):
+        meta, rows = stores.catalog(package)
+        if package == ARGO:
+            meta["visibility"] = "public"
+        return meta, rows
+
+    result = promote_checkout(
+        layout.path, proof, IDS, stores, catalog, verify_only=True
+    )
+    assert result == {
+        "status": "verified",
+        "copied": [],
+        "packages": {ARGO: 5, RELEASES: 6},
+    }
+    assert stores.writes == []
 
 
 def test_resume_refuses_corrupt_stored_layer(checkout, stores):
