@@ -132,12 +132,28 @@ custody. It never signs another statement. Installation approval is separate.
    A missing, inaccessible, public or replaced destination stops staging.
    If a run is interrupted, review both current packages before retrying.
 
-4. A `verified` summary covers all active versions, including untagged ones,
-   all four digest-derived role tags, and every manifest, config and layer
-   (five entries in Argo and six in releases). After interruption dispatch
-   again with the same reviewed package identities. An exact completed retry
-   reports an empty `copied` list. On a conflict, stop and investigate the
-   existing content. The route has no delete, overwrite-conflict or cleanup mode.
+4. Private staging accepts at most one provisioning version in each package.
+   Its sole tag must be `provisioning-marker` and its manifest digest must be
+   `sha256:06abeb3de53f2649fb3a7a5ceee742e93ddc337598a3b84cf7304c4beee5309b`.
+   Use the exact manifest bytes from the [qualified marker](https://github.com/stanimirivanov/perfeng-deploy/issues/68#issuecomment-7563221815)
+   when provisioning. Rebuilding with a new creation timestamp changes its digest.
+
+   A `retire-marker` summary means the writer has resolved all checkout tags
+   and read back all five Argo and six release entries. Under the exclusive
+   writer window, for each package listed in `retire`, match its current ID
+   and private visibility to the reviewed destination. Use the summary values
+   to recheck the two distinct tagged versions immediately before deletion:
+
+   ```bash
+   set -eu
+   test "$(oras resolve "$PACKAGE:$CHECKOUT_TAG")" = "$CHECKOUT_DIGEST"
+   test "$(oras resolve "$PACKAGE:provisioning-marker")" = "$MARKER_DIGEST"
+   ```
+
+   The package owner deletes only the marker version matching `markerDigest`.
+   Keep the Actions grant at Write. If interrupted, rerun staging with the same
+   IDs: it reports any remaining markers and reuses verified checkout versions.
+   Stop on a changed identity, tag or digest.
 
 5. Immediately before making **each** package public, recheck both packages'
    effective grants and run the read-only verification below from the custody
