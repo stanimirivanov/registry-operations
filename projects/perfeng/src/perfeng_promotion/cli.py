@@ -1,17 +1,16 @@
-"""Promote the enrolled synthetic release by digest, then read every object back."""
+"""Promote a private synthetic release or preview the authorized public checkout."""
 
 import argparse
 import json
-import sys
 import os
+import sys
 from importlib.resources import files
-
 from pathlib import Path
 
 from ._checkout import preview_checkout
 from ._promotion import (
-    LIMIT,
     BASE,
+    LIMIT,
     OWNER,
     RETAINED,
     Oras,
