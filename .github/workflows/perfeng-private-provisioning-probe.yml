@@ -38,10 +38,15 @@ jobs:
       - uses: ./.github/actions/install-oras
       - name: Require the reviewed private disposable version
         env:
+          PHASE: ${{ inputs.phase }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api "$API" | jq -e '.id==17785870 and .visibility=="private" and .version_count==1 and .repository==null' >/dev/null
+          gh api "$API" | jq -e --arg phase "$PHASE" '
+            .id == 17785870 and .visibility == "private" and .version_count == 1 and
+            (( $phase == "write" and .repository == null ) or
+             ( $phase == "retire" and .repository.id == 1487521488 and
+               .repository.full_name == "stanimirivanov/registry-operations" ))' >/dev/null
           gh api "$API/versions?state=active&per_page=100" |
             jq -e --arg d "$DIGEST" --argjson v "$VERSION" 'length==1 and .[0].id==$v and .[0].name==$d' >/dev/null
           export DOCKER_CONFIG
