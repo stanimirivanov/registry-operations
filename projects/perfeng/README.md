@@ -53,3 +53,37 @@ For the matched DELETE control, use the private bootstrap visibility package and
 For Infrastructure #226, dispatch **Qualify retained Perfeng Argo alias** on protected Operations main with phase `seed`. Wait for the independent readback of `registry-qualification-a-retained/argo:qualification-discovery` at the workload digest. Compare the digest-pinned Application’s manifests with the reviewed ConfigMap fixture. Then dispatch `move` and retain the independent readback at the enrollment digest. Force a cold repo-server comparison with the Application still pinned to the original workload digest. Record both run URLs and both manifest comparisons in #226.
 
 Each phase accepts a retry at its own destination. A move requires an existing alias, and a seed refuses to reset a moved alias. On any unexpected digest or failed readback, stop and inspect the current mapping. This qualification uses the private synthetic Argo package only.
+
+## Preview the authorized public checkout
+
+Operations owns the public destinations `ghcr.io/stanimirivanov/perfeng-deploy/argo` and
+`ghcr.io/stanimirivanov/perfeng-deploy/releases`. The [disclosure authorization](https://github.com/stanimirivanov/perfeng-deploy/issues/68#issuecomment-7558939754)
+covers one installer descriptor, its two transitively pinned Argo roots and the
+existing proof verified in [Operations custody](https://github.com/stanimirivanov/perfeng-deploy/issues/68#issuecomment-7558635011).
+
+From this project directory, use the installed locked promotion package, the pinned
+ORAS 1.3.0 and age tools, and the same reviewed OCI layout used for signing.
+Set `LAYOUT` to that directory, `BUNDLE_AGE` to the retained ciphertext, and
+`AGE_IDENTITY` to the enrolled identity file. Run in an offline shell.
+
+```bash
+set -o pipefail
+age --decrypt --identity "$AGE_IDENTITY" "$BUNDLE_AGE" |
+  .venv/bin/python -I -m perfeng_promotion --preview-checkout "$LAYOUT"
+```
+
+The preview checks the proof's exact byte hash against the verified receipt,
+reads the authorized manifests and verifies their config and layer bytes.
+It prints the per-package object inventory and the proof manifest. For the
+reviewed input the proof manifest digest is
+`sha256:63ae47b3bbace37a8214085bb4121cea013d6cde1bb8d63e3669f7634d29f759`.
+Its subject is the installer descriptor. Its layer is the signed bundle in
+custody. The preview consumes the bundle through stdin and emits metadata only.
+
+Before a future public promotion, Operations must verify its exclusive write
+authority and inventory every existing version in each destination. Stop on
+any unrelated version, unexpected grant, changed digest or destination.
+Public visibility applies to the whole package and is permanent. After the
+reviewed bytes are promoted, verify anonymous digest-pinned installer and Argo
+reads under Deploy #68. Installation and production enablement require their
+own decisions.

@@ -41,7 +41,7 @@ def address(value):
 
 
 def descriptor(media, data):
-    return {"mediaType": media, "size": len(data), "digest": digest(data)}
+    return {"mediaType": media, "digest": digest(data), "size": len(data)}
 
 
 def checked_json(raw):
