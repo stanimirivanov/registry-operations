@@ -1,0 +1,109 @@
+name: Qualify private Perfeng package provisioning
+on:
+  workflow_dispatch:
+    inputs:
+      phase:
+        type: choice
+        description: Test Write first. Retire only after owner readback and disposable Admin grant.
+        options: [write, retire]
+        required: true
+      write_run:
+        type: string
+        description: Successful write run ID (retire only)
+        required: false
+
+permissions: {}
+concurrency:
+  group: perfeng-disposable-provisioning-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    if: github.repository == 'stanimirivanov/registry-operations' && github.ref == 'refs/heads/main' && github.ref_protected && github.actor_id == '9111727' && github.actor == github.triggering_actor && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    env:
+      PKG: ghcr.io/stanimirivanov/registry-qualification-owner-68-rd3cpkcb
+      API: users/stanimirivanov/packages/container/registry-qualification-owner-68-rd3cpkcb
+      DIGEST: sha256:06abeb3de53f2649fb3a7a5ceee742e93ddc337598a3b84cf7304c4beee5309b
+      VERSION: '1733707143'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-oras
+      - name: Require the reviewed private disposable version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "$API" | jq -e '.id==17785870 and .visibility=="private" and .version_count==1 and .repository==null' >/dev/null
+          gh api "$API/versions?state=active&per_page=100" |
+            jq -e --arg d "$DIGEST" --argjson v "$VERSION" 'length==1 and .[0].id==$v and .[0].name==$d' >/dev/null
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/marker-auth.XXXXXX")
+          printf 'DOCKER_CONFIG=%s\n' "$DOCKER_CONFIG" >> "$GITHUB_ENV"
+          printf %s "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          [[ "$(oras resolve "$PKG:provisioning-marker")" == "$DIGEST" ]]
+      - name: Write and read back a new marker tag
+        if: inputs.phase == 'write'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="operations-write-$GITHUB_RUN_ID"
+          [[ "$(oras repo tags "$PKG")" == provisioning-marker ]]
+          oras tag "$PKG@$DIGEST" "$tag"
+          [[ "$(oras resolve "$PKG:$tag")" == "$DIGEST" ]]
+          gh api "$API/versions/$VERSION" | jq -e --arg d "$DIGEST" --arg t "$tag" \
+            '.name==$d and (.metadata.container.tags|sort)==([$t,"provisioning-marker"]|sort)' >/dev/null
+          printf 'Operations wrote and resolved `%s:%s` to `%s`. Package ID 17785870, version %s.\n' \
+            "$PKG" "$tag" "$DIGEST" "$VERSION" >> "$GITHUB_STEP_SUMMARY"
+      - name: Test retirement of only the verified sole marker version
+        if: inputs.phase == 'retire'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WRITE_RUN: ${{ inputs.write_run }}
+        run: |
+          set -euo pipefail
+          [[ "$WRITE_RUN" =~ ^[1-9][0-9]*$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$WRITE_RUN" |
+            jq -e '.path==".github/workflows/perfeng-private-provisioning-probe.yml" and .head_branch=="main" and .event=="workflow_dispatch" and .conclusion=="success"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$WRITE_RUN/jobs" |
+            jq -e 'any(.jobs[].steps[]; .name=="Write and read back a new marker tag" and .conclusion=="success")' >/dev/null
+          tag="operations-write-$WRITE_RUN"
+          [[ "$(oras resolve "$PKG:$tag")" == "$DIGEST" ]]
+          gh api "$API/versions/$VERSION" | jq -e --arg d "$DIGEST" --arg t "$tag" \
+            '.name==$d and (.metadata.container.tags|sort)==([$t,"provisioning-marker"]|sort)' >/dev/null
+          request() {
+            status=$(curl --silent --show-error --max-time 30 --request "$1" --header "Authorization: Bearer $GH_TOKEN" \
+              --dump-header "$RUNNER_TEMP/headers" --output "$RUNNER_TEMP/result" --write-out '%{http_code}' "https://api.github.com/$2")
+            id=$(awk 'tolower($1)=="x-github-request-id:" {gsub(/\r/,"",$2);print $2}' "$RUNNER_TEMP/headers")
+            printf '%s %s: HTTP %s, GitHub request ID `%s`\n\n' "$1" "$2" "$status" "$id" >> "$GITHUB_STEP_SUMMARY"
+          }
+          request DELETE "$API/versions/$VERSION"
+          deleted=$status
+          if [[ "$deleted" != 204 ]]; then
+            jq -c '{delete_message:.message}' "$RUNNER_TEMP/result" || true
+          fi
+          request GET "$API/versions/$VERSION"
+          version_status=$status
+          request GET "$API"
+          [[ "$status" == 200 ]]
+          jq -c '{id,visibility,version_count}' "$RUNNER_TEMP/result" >> "$GITHUB_STEP_SUMMARY"
+          [[ "$deleted" == 204 && "$version_status" == 404 ]]
+          jq -e '.id==17785870 and .visibility=="private" and .version_count==0' "$RUNNER_TEMP/result" >/dev/null
+          gh api "$API/versions?state=active" | jq -e 'length==0' >/dev/null
+          tags=$(oras repo tags "$PKG")
+          [[ -z "$tags" ]]
+          echo 'Verified the same private ID with zero active versions and an empty ORAS tag list.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Drop runner registry credentials
+        if: always()
+        run: |
+          if [[ -n "${DOCKER_CONFIG:-}" && "$DOCKER_CONFIG" == "$RUNNER_TEMP"/marker-auth.* ]]; then
+            rm -f -- "$DOCKER_CONFIG/config.json"
+          fi
