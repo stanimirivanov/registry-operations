@@ -87,6 +87,9 @@ jobs:
           }
           request DELETE "$API/versions/$VERSION"
           deleted=$status
+          if [[ "$deleted" != 204 ]]; then
+            jq -c '{delete_message:.message}' "$RUNNER_TEMP/result" || true
+          fi
           request GET "$API/versions/$VERSION"
           version_status=$status
           request GET "$API"
