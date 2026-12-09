@@ -23,7 +23,7 @@ def catalog(package):
         "package metadata unavailable",
     )
     if status[1] == b"404" and response.returncode == 1:
-        return None, []  # Only accepted alongside an independent owner absence check.
+        return None, []
     require(
         response.returncode == 0 and status[1] == b"200",
         "package metadata lookup failed",
@@ -62,7 +62,7 @@ def catalog(package):
 
 def review_id(value):
     require(
-        value == "absent" or re.fullmatch(r"[1-9][0-9]*", value),
-        "expected reviewed package ID or absent",
+        re.fullmatch(r"[1-9][0-9]*", value),
+        "expected a positive numeric package ID",
     )
     return value

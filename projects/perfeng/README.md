@@ -109,7 +109,8 @@ custody. It never signs another statement. Installation approval is separate.
 2. As the namespace owner, confirm both package names in the owner's complete
    package inventory. An authenticated owner session with `read:packages` can
    run the following. Confirm the login and successful completion of all pages
-   before interpreting a missing row as absence.
+   and verify both rows report private visibility. If either is missing or public,
+   stop here. Package provisioning is a separate Operations task.
 
    ```bash
    gh api user --jq .login
@@ -125,14 +126,11 @@ custody. It never signs another statement. Installation approval is separate.
    administrative changes. Keep this exclusive-writer window through the last
    visibility change. The workflow token cannot audit the owner's grants.
 
-3. The Operations owner dispatches on protected `main`. Supply the reviewed
-   numeric IDs as `argo_id` and `releases_id`, or `absent` for each name the
-   owner independently verified absent. A workflow-token 404 alone is
-   insufficient. For missing packages the run seeds one approved manifest per
-   missing package, checks private visibility and reads back its bytes. A
-   `review-new-packages` summary gives the new IDs. Review the actual grants
-   before dispatching again with both numeric IDs. An unknown bootstrap outcome
-   calls for a fresh owner inventory, including newly created packages.
+3. The Operations owner dispatches on protected `main` with the reviewed
+   numeric IDs as `argo_id` and `releases_id`. The writer checks both names,
+   IDs, private visibility and version inventories before its first upload.
+   A missing, inaccessible, public or replaced destination stops staging.
+   If a run is interrupted, review both current packages before retrying.
 
 4. A `verified` summary covers all active versions, including untagged ones,
    all four digest-derived role tags, and every manifest, config and layer

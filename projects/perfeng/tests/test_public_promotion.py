@@ -2,7 +2,9 @@
 
 import json
 import os
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -53,8 +55,8 @@ class Disposable(PublicStore):
         ]
 
     def push(self, package, item, data, tag=None):
-        super().push(package, item, data, tag)
         self.writes.append((package, item["digest"], tag))
+        super().push(package, item, data, tag)
 
 
 @pytest.fixture
@@ -121,23 +123,65 @@ def test_second_package_conflict_prevents_first_write(checkout, stores, conflict
     assert not stores.writes
 
 
-def test_absent_bootstraps_one_root_then_requires_grant_review(checkout, stores):
+@pytest.mark.parametrize("destination", [ARGO, RELEASES])
+@pytest.mark.parametrize("state", ["absent", "public", "complete-public"])
+def test_private_staging_refuses_either_destination_before_any_push(
+    checkout, stores, destination, state, tmp_path
+):
     layout, _, proof = checkout
+    if state == "complete-public":
+        # Only the public package is already complete. The other package needs writes.
+        reference = Disposable(tmp_path / "reference")
+        for package in IDS:
+            Layout(Path(reference.endpoint(package)))
+        promote_checkout(layout.path, proof, IDS, reference, reference.catalog)
+        shutil.copytree(
+            reference.endpoint(destination),
+            stores.endpoint(destination),
+            dirs_exist_ok=True,
+        )
 
     def catalog(package):
         meta, rows = stores.catalog(package)
-        return (meta, rows) if rows or package == RELEASES else (None, [])
+        if package == destination:
+            if state == "absent":
+                return None, []
+            meta["visibility"] = "public"
+        return meta, rows
 
-    ids = {**IDS, ARGO: "absent"}
-    result = promote_checkout(layout.path, proof, ids, stores, catalog)
-    assert result["status"] == "review-new-packages" and len(result["copied"]) == 1
-    stores.writes.clear()
-    with pytest.raises(ValueError, match="identity changed"):
-        promote_checkout(layout.path, proof, ids, stores, catalog)
-    assert not stores.writes
-    assert (
-        len(promote_checkout(layout.path, proof, IDS, stores, catalog)["copied"]) == 3
+    reason = (
+        "reviewed package missing or inaccessible"
+        if state == "absent"
+        else "staging requires a private package"
     )
+    with pytest.raises(ValueError, match=f"{destination}: {reason}"):
+        promote_checkout(layout.path, proof, IDS, stores, catalog)
+    assert stores.writes == []
+
+
+@pytest.mark.parametrize("flag", ["--argo-id", "--releases-id"])
+def test_cli_rejects_absent_instead_of_a_reviewed_id(flag):
+    args = {"--argo-id": "1", "--releases-id": "2"}
+    args[flag] = "absent"
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-m",
+            "perfeng_promotion",
+            "--promote-checkout",
+            ".",
+            "--argo-id",
+            args["--argo-id"],
+            "--releases-id",
+            args["--releases-id"],
+        ],
+        input=b"",
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 2
+    assert flag.encode() in result.stderr
 
 
 def test_ghcr_counts_all_pages_and_rejects_incomplete_listing(monkeypatch):
@@ -227,7 +271,6 @@ def test_registry_transport_and_referrer(checkout):
 
     port = int(os.environ["PERFENG_TEST_REGISTRY_PORT"])
     namespace = f"127.0.0.1:{port}/test-{uuid.uuid4().hex}"
-    created = set()
 
     class Registry(PublicStore):
         options = ("--plain-http",)
@@ -235,26 +278,30 @@ def test_registry_transport_and_referrer(checkout):
         def endpoint(self, package):
             return namespace + "/" + package.rsplit("/", 1)[1]
 
-        def push(self, package, item, data, tag=None):
-            super().push(package, item, data, tag)
-            if tag:
-                created.add(package)
-
     store = Registry()
 
     def catalog(package):
-        if package not in created:
-            return None, []
         return (
             {"id": int(IDS[package]), "visibility": "private"},
             [row(store.resolve(package, t), [t]) for t in store.tags(package)],
         )
 
     layout, roots, proof = checkout
-    born = promote_checkout(
-        layout.path, proof, dict.fromkeys(IDS, "absent"), store, catalog
-    )
-    assert born["packageIds"] == {ARGO: 1, RELEASES: 2}
+    # Provision one approved version in each disposable repository before staging.
+    prefix = roots["installer"]["digest"].replace(":", "-")
+    for package, role in [(ARGO, "enrollment"), (RELEASES, "installer")]:
+        subprocess.run(
+            [
+                "oras",
+                "cp",
+                "--from-oci-layout",
+                "--to-plain-http",
+                f"{layout.path}@{roots[role]['digest']}",
+                f"{store.endpoint(package)}:{prefix}-{role}",
+            ],
+            check=True,
+            timeout=90,
+        )
     assert promote_checkout(layout.path, proof, IDS, store, catalog)["packages"] == {
         ARGO: 5,
         RELEASES: 6,
@@ -287,6 +334,28 @@ def test_read_only_route_refuses_incomplete_pair_without_writing(checkout, store
             layout.path, proof, IDS, stores, stores.catalog, verify_only=True
         )
     assert not stores.writes
+
+
+def test_read_only_verification_between_visibility_changes(checkout, stores):
+    layout, _, proof = checkout
+    promote_checkout(layout.path, proof, IDS, stores, stores.catalog)
+    stores.writes.clear()
+
+    def catalog(package):
+        meta, rows = stores.catalog(package)
+        if package == ARGO:
+            meta["visibility"] = "public"
+        return meta, rows
+
+    result = promote_checkout(
+        layout.path, proof, IDS, stores, catalog, verify_only=True
+    )
+    assert result == {
+        "status": "verified",
+        "copied": [],
+        "packages": {ARGO: 5, RELEASES: 6},
+    }
+    assert stores.writes == []
 
 
 def test_resume_refuses_corrupt_stored_layer(checkout, stores):
