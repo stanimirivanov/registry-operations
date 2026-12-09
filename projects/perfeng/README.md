@@ -87,3 +87,81 @@ Public visibility applies to the whole package and is permanent. After the
 reviewed bytes are promoted, verify anonymous digest-pinned installer and Argo
 reads under Deploy #68. Installation and production enablement require their
 own decisions.
+
+### Promote the authorized checkout
+
+Use **Promote the authorized Perfeng checkout** from protected Operations `main`.
+The only dispatch inputs are the identities of the two destination packages. The
+workflow rebuilds the authorized Deploy revision and uses the signed proof from
+custody. It never signs another statement. Installation approval is separate.
+
+1. In GitHub, configure the Operations Environment `perfeng-public-promotion` for
+   protected `main` only. From the checkout and custody shell used for the preview,
+   enroll the receipt-bound bundle once. Only the approved bundle goes to this
+   Environment. The age key stays on the laptop.
+
+   ```bash
+   set -o pipefail
+   age --decrypt --identity "$AGE_IDENTITY" "$BUNDLE_AGE" |
+     .venv/bin/python -I -m perfeng_promotion --enroll-checkout-proof
+   ```
+
+2. As the namespace owner, confirm both package names in the owner's complete
+   package inventory. An authenticated owner session with `read:packages` can
+   run the following. Confirm the login and successful completion of all pages
+   before interpreting a missing row as absence.
+
+   ```bash
+   gh api user --jq .login
+   gh api --paginate '/user/packages?package_type=container&per_page=100' \
+     --jq '.[] | select(.name == "perfeng-deploy/argo" or .name == "perfeng-deploy/releases") | [.name,.id,.visibility] | @tsv'
+   ```
+
+   For each existing package, inspect **Manage access**, inherited source
+   repository access, and **Manage Actions access** in Package settings. Check
+   effective collaborators and writers on any inherited repository. Only the
+   Operations owner and protected Operations publisher may write or administer
+   the package. Stop on unknown grants, incomplete visibility, or concurrent
+   administrative changes. Keep this exclusive-writer window through the last
+   visibility change. The workflow token cannot audit the owner's grants.
+
+3. The Operations owner dispatches on protected `main`. Supply the reviewed
+   numeric IDs as `argo_id` and `releases_id`, or `absent` for each name the
+   owner independently verified absent. A workflow-token 404 alone is
+   insufficient. For missing packages the run seeds one approved manifest per
+   missing package, checks private visibility and reads back its bytes. A
+   `review-new-packages` summary gives the new IDs. Review the actual grants
+   before dispatching again with both numeric IDs. An unknown bootstrap outcome
+   calls for a fresh owner inventory, including newly created packages.
+
+4. A `verified` summary covers all active versions, including untagged ones,
+   all four digest-derived role tags, and every manifest, config and layer
+   (five entries in Argo and six in releases). After interruption dispatch
+   again with the same reviewed package identities. An exact completed retry
+   reports an empty `copied` list. On a conflict, stop and investigate the
+   existing content. The route has no delete, overwrite-conflict or cleanup mode.
+
+5. Immediately before making **each** package public, recheck both packages'
+   effective grants and run the read-only verification below from the custody
+   shell using the reviewed IDs. Use an owner-authenticated `gh` session and
+   ORAS with read access to both packages. Confirm `status: verified`, counts
+   five and six and an empty `copied` list. GitHub's visibility change is
+   package-wide and permanent. In the reviewed package's Settings, use
+   **Change visibility**. Repeat verification before changing the other package.
+   A timeout or API disagreement requires a new readback. Record the dispatch,
+   IDs and readbacks in Deploy #68. Anonymous installer and Argo qualification
+   follows under that issue.
+
+   ```bash
+   age --decrypt --identity "$AGE_IDENTITY" "$BUNDLE_AGE" |
+     .venv/bin/python -I -m perfeng_promotion --verify-checkout "$LAYOUT" \
+       --argo-id "$ARGO_ID" --releases-id "$RELEASES_ID"
+   ```
+
+The offline tests use isolated OCI layouts, interrupt after the Argo write
+has landed, resume from a fresh reader and verify a completed retry. To exercise
+the same test with the enrolled release, set `PERFENG_PUBLIC_LAYOUT` and
+`PERFENG_PUBLIC_PROOF` to its layout and recovered proof in private ephemeral
+storage. CI also runs the ORAS registry transport against a digest-pinned
+loopback Distribution service with synthetic bytes. These rehearsals model
+GHCR package metadata. Only a live owner review can establish effective grants.

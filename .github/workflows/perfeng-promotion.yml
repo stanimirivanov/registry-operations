@@ -18,6 +18,11 @@ jobs:
   verify:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    services:
+      registry:
+        image: registry:3.0.0@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e
+        ports:
+          - 5000/tcp
     permissions:
       contents: read
     steps:
@@ -33,6 +38,8 @@ jobs:
       - uses: ./.github/actions/install-oras
       - name: Rehearse digest selection, proof binding, interrupted copies and tag conflicts
         working-directory: projects/perfeng
+        env:
+          PERFENG_TEST_REGISTRY_PORT: ${{ job.services.registry.ports['5000'] }}
         run: |
           .venv/bin/ruff check src tests
           .venv/bin/ruff format --check src tests

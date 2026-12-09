@@ -5,7 +5,7 @@ import subprocess
 import sys
 
 import pytest
-from test_promotion import BUNDLE, EMPTY, MANIFEST, Layout, descriptor, digest
+from test_promotion import BUNDLE, EMPTY, MANIFEST, descriptor, digest
 
 from perfeng_promotion import _checkout
 
@@ -45,28 +45,6 @@ def test_cli_refuses_digest_overrides(tmp_path):
     assert result.returncode == 2
     assert b"no digest overrides" in result.stderr
     assert not result.stdout
-
-
-@pytest.fixture
-def checkout(tmp_path, monkeypatch):
-    layout = Layout(tmp_path / "layout")
-    config = layout.blob(EMPTY, b"{}")
-    roots = {}
-    for role in ("enrollment", "workload"):
-        roots[role] = layout.manifest(
-            config,
-            [layout.blob("application/vnd.oci.image.layer.v1.tar+gzip", role.encode())],
-        )
-    argo = "ghcr.io/stanimirivanov/perfeng-deploy/argo"
-    selection = {role: argo + "@" + item["digest"] for role, item in roots.items()}
-    roots["installer"] = layout.manifest(
-        layout.blob("application/json", json.dumps(selection).encode()),
-        [layout.blob("application/octet-stream", b"installer")],
-    )
-    proof = b"synthetic recovered bundle"
-    monkeypatch.setattr(_checkout, "INSTALLER", roots["installer"]["digest"])
-    monkeypatch.setattr(_checkout, "PROOF", digest(proof))
-    return layout, roots, proof
 
 
 def test_preview_inventory_matches_producer_encoding(checkout):

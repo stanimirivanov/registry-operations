@@ -1,0 +1,309 @@
+"""Exercise the public writer and recovery using two disposable OCI stores."""
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+from test_promotion import Layout, digest
+
+from perfeng_promotion import _ghcr
+from perfeng_promotion._checkout import PACKAGE
+from perfeng_promotion._public import PublicStore, promote_checkout, validate_versions
+
+ARGO = PACKAGE + "/argo"
+RELEASES = PACKAGE + "/releases"
+IDS = {ARGO: "1", RELEASES: "2"}
+
+
+def row(value, tags):
+    return {"name": value, "metadata": {"container": {"tags": tags}}}
+
+
+@pytest.mark.parametrize("tags", [[], ["unrelated"]])
+def test_unrelated_version_blocks_copy(tags):
+    with pytest.raises(ValueError, match="unexpected version"):
+        validate_versions([row(digest(b"foreign"), tags)], {digest(b"approved"): "tag"})
+
+
+class Disposable(PublicStore):
+    options = ("--oci-layout",)
+    manifest_options = ()
+
+    def __init__(self, base):
+        self.base = base
+        self.writes = []
+
+    def endpoint(self, package):
+        return str(self.base / package.split("/")[-1])
+
+    def catalog(self, package):
+        roots = json.loads((Path(self.endpoint(package)) / "index.json").read_bytes())[
+            "manifests"
+        ]
+        versions = {}
+        for root in roots:
+            tags = versions.setdefault(root["digest"], [])
+            tag = root.get("annotations", {}).get("org.opencontainers.image.ref.name")
+            if tag:
+                tags.append(tag)
+        return {"id": int(IDS[package]), "visibility": "private"}, [
+            row(v, t) for v, t in versions.items()
+        ]
+
+    def push(self, package, item, data, tag=None):
+        super().push(package, item, data, tag)
+        self.writes.append((package, item["digest"], tag))
+
+
+@pytest.fixture
+def stores(tmp_path):
+    for package in IDS:
+        Layout(tmp_path / package.split("/")[-1])
+    return Disposable(tmp_path)
+
+
+def test_lost_acknowledgement_resumes_from_destination(request, stores, monkeypatch):
+    if "PERFENG_PUBLIC_LAYOUT" in os.environ:
+        source = Path(os.environ["PERFENG_PUBLIC_LAYOUT"])
+        proof = Path(os.environ["PERFENG_PUBLIC_PROOF"]).read_bytes()
+    else:
+        layout, _, proof = request.getfixturevalue("checkout")
+        source = layout.path
+
+    def interrupt(package, item, data, tag=None):
+        Disposable.push(stores, package, item, data, tag)
+        if tag and tag.endswith("-workload"):
+            raise ConnectionError("lost final Argo acknowledgement")
+
+    monkeypatch.setattr(stores, "push", interrupt)
+    with pytest.raises(ConnectionError, match="acknowledgement"):
+        promote_checkout(source, proof, IDS, stores, stores.catalog)
+    assert {package for package, _, _ in stores.writes} == {ARGO}
+    assert [len(stores.catalog(p)[1]) for p in IDS] == [2, 0]
+
+    resumed = Disposable(stores.base)
+    result = promote_checkout(source, proof, IDS, resumed, resumed.catalog)
+    assert result["packages"] == {ARGO: 5, RELEASES: 6}
+    assert len(result["copied"]) == 2
+    assert {package for package, _, _ in resumed.writes} == {RELEASES}
+    fresh = Disposable(stores.base)
+    for verify_only in (False, True):
+        assert (
+            promote_checkout(
+                source, proof, IDS, fresh, fresh.catalog, verify_only=verify_only
+            )["copied"]
+            == []
+        )
+    assert fresh.writes == []
+
+
+@pytest.mark.parametrize("conflict", ["untagged", "identity", "public", "unavailable"])
+def test_second_package_conflict_prevents_first_write(checkout, stores, conflict):
+    layout, _, proof = checkout
+
+    def catalog(package):
+        meta, rows = stores.catalog(package)
+        if package == RELEASES:
+            if conflict == "untagged":
+                rows.append(row(digest(b"unknown"), []))
+            elif conflict == "identity":
+                meta["id"] += 1
+            elif conflict == "public":
+                meta["visibility"] = "public"
+            else:
+                return None, []
+        return meta, rows
+
+    with pytest.raises(ValueError):
+        promote_checkout(layout.path, proof, IDS, stores, catalog)
+    assert not stores.writes
+
+
+def test_absent_bootstraps_one_root_then_requires_grant_review(checkout, stores):
+    layout, _, proof = checkout
+
+    def catalog(package):
+        meta, rows = stores.catalog(package)
+        return (meta, rows) if rows or package == RELEASES else (None, [])
+
+    ids = {**IDS, ARGO: "absent"}
+    result = promote_checkout(layout.path, proof, ids, stores, catalog)
+    assert result["status"] == "review-new-packages" and len(result["copied"]) == 1
+    stores.writes.clear()
+    with pytest.raises(ValueError, match="identity changed"):
+        promote_checkout(layout.path, proof, ids, stores, catalog)
+    assert not stores.writes
+    assert (
+        len(promote_checkout(layout.path, proof, IDS, stores, catalog)["copied"]) == 3
+    )
+
+
+def test_ghcr_counts_all_pages_and_rejects_incomplete_listing(monkeypatch):
+    meta = {
+        "id": 1,
+        "name": "perfeng-deploy/argo",
+        "package_type": "container",
+        "owner": {"login": "stanimirivanov"},
+        "visibility": "private",
+        "version_count": 2,
+    }
+
+    def metadata(args, **kwargs):
+        assert args[-1].endswith("perfeng-deploy%2Fargo")
+        return subprocess.CompletedProcess(
+            args, 0, b"HTTP/2.0 200 OK\r\n\r\n" + json.dumps(meta).encode()
+        )
+
+    def pages(*args):
+        assert "--paginate" in args and "--slurp" in args and "state=active" in args[-1]
+        return json.dumps([[row(digest(b"a"), ["a"])], [row(digest(b"b"), [])]])
+
+    monkeypatch.setattr(_ghcr.subprocess, "run", metadata)
+    monkeypatch.setattr(_ghcr, "run", pages)
+    assert len(_ghcr.catalog(ARGO)[1]) == 2
+    meta["version_count"] = 3
+    with pytest.raises(ValueError, match="inventory"):
+        _ghcr.catalog(ARGO)
+
+
+@pytest.mark.parametrize("status,expected", [(404, True), (403, False), (500, False)])
+def test_ghcr_does_not_treat_api_failure_as_absence(monkeypatch, status, expected):
+    def metadata(args, **kwargs):
+        return subprocess.CompletedProcess(
+            args, 1, f"HTTP/2.0 {status} Error\n\n{{}}".encode()
+        )
+
+    monkeypatch.setattr(_ghcr.subprocess, "run", metadata)
+    if expected:
+        assert _ghcr.catalog(ARGO) == (None, [])
+    else:
+        with pytest.raises(ValueError):
+            _ghcr.catalog(ARGO)
+
+
+def test_enroll_sends_only_the_receipted_bundle_to_operations(monkeypatch):
+    import base64
+
+    from perfeng_promotion import _checkout
+
+    proof = b"reviewed proof"
+    monkeypatch.setattr(_checkout, "PROOF", digest(proof))
+    calls = []
+
+    def enroll(args, **kwargs):
+        calls.append((args, kwargs["input"]))
+
+    monkeypatch.setattr(_checkout.subprocess, "run", enroll)
+    with pytest.raises(ValueError, match="Operations receipt"):
+        _checkout.enroll_proof(b"other")
+    assert not calls
+    _checkout.enroll_proof(proof)
+    assert calls == [
+        (
+            [
+                "gh",
+                "secret",
+                "set",
+                "PERFENG_CHECKOUT_PROOF_B64",
+                "--repo",
+                "stanimirivanov/registry-operations",
+                "--env",
+                "perfeng-public-promotion",
+            ],
+            base64.b64encode(proof),
+        )
+    ]
+
+
+@pytest.mark.skipif(
+    "PERFENG_TEST_REGISTRY_PORT" not in os.environ,
+    reason="requires disposable loopback registry",
+)
+def test_registry_transport_and_referrer(checkout):
+    """Run the actual ORAS remote transport. Only the GHCR catalog is substituted."""
+    import uuid
+
+    port = int(os.environ["PERFENG_TEST_REGISTRY_PORT"])
+    namespace = f"127.0.0.1:{port}/test-{uuid.uuid4().hex}"
+    created = set()
+
+    class Registry(PublicStore):
+        options = ("--plain-http",)
+
+        def endpoint(self, package):
+            return namespace + "/" + package.rsplit("/", 1)[1]
+
+        def push(self, package, item, data, tag=None):
+            super().push(package, item, data, tag)
+            if tag:
+                created.add(package)
+
+    store = Registry()
+
+    def catalog(package):
+        if package not in created:
+            return None, []
+        return (
+            {"id": int(IDS[package]), "visibility": "private"},
+            [row(store.resolve(package, t), [t]) for t in store.tags(package)],
+        )
+
+    layout, roots, proof = checkout
+    born = promote_checkout(
+        layout.path, proof, dict.fromkeys(IDS, "absent"), store, catalog
+    )
+    assert born["packageIds"] == {ARGO: 1, RELEASES: 2}
+    assert promote_checkout(layout.path, proof, IDS, store, catalog)["packages"] == {
+        ARGO: 5,
+        RELEASES: 6,
+    }
+    assert promote_checkout(layout.path, proof, IDS, store, catalog)["copied"] == []
+    from perfeng_promotion._public import APPROVED_PROOF_MANIFEST
+
+    # Installation resolves the approved proof by digest, even on a registry
+    # without subject discovery. Check the stored OCI subject and layer.
+    raw = store.read(RELEASES, "manifest", APPROVED_PROOF_MANIFEST, 4096)
+    manifest = json.loads(raw)
+    assert manifest["subject"] == roots["installer"]
+    assert manifest["layers"][0]["digest"] == digest(proof)
+
+
+def test_changed_proof_manifest_cannot_start_copy(checkout, stores, monkeypatch):
+    from perfeng_promotion import _public
+
+    layout, _, proof = checkout
+    monkeypatch.setattr(_public, "APPROVED_PROOF_MANIFEST", digest(b"another envelope"))
+    with pytest.raises(ValueError, match="changed proof manifest"):
+        promote_checkout(layout.path, proof, IDS, stores, stores.catalog)
+    assert not stores.writes
+
+
+def test_read_only_route_refuses_incomplete_pair_without_writing(checkout, stores):
+    layout, _, proof = checkout
+    with pytest.raises(ValueError, match="verification-only"):
+        promote_checkout(
+            layout.path, proof, IDS, stores, stores.catalog, verify_only=True
+        )
+    assert not stores.writes
+
+
+def test_resume_refuses_corrupt_stored_layer(checkout, stores):
+    layout, roots, proof = checkout
+    promote_checkout(layout.path, proof, IDS, stores, stores.catalog)
+    blobs = Path(stores.endpoint(ARGO)) / "blobs/sha256"
+    root = json.loads((blobs / roots["workload"]["digest"][7:]).read_bytes())
+    layer = blobs / root["layers"][0]["digest"][7:]
+    layer.chmod(0o600)
+    layer.write_bytes(b"x" * layer.stat().st_size)
+    stores.writes.clear()
+    with pytest.raises(ValueError):
+        promote_checkout(layout.path, proof, IDS, stores, stores.catalog)
+    assert not stores.writes
+
+
+def test_approved_digest_with_foreign_alias_refused():
+    value = digest(b"approved")
+    with pytest.raises(ValueError, match="unexpected tag"):
+        validate_versions([row(value, ["unreviewed"])], {value: "approved"})
