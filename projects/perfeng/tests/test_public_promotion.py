@@ -2,7 +2,9 @@
 
 import json
 import os
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -53,8 +55,8 @@ class Disposable(PublicStore):
         ]
 
     def push(self, package, item, data, tag=None):
-        super().push(package, item, data, tag)
         self.writes.append((package, item["digest"], tag))
+        super().push(package, item, data, tag)
 
 
 @pytest.fixture
@@ -121,23 +123,44 @@ def test_second_package_conflict_prevents_first_write(checkout, stores, conflict
     assert not stores.writes
 
 
-def test_absent_bootstraps_one_root_then_requires_grant_review(checkout, stores):
+@pytest.mark.parametrize("destination", [ARGO, RELEASES])
+@pytest.mark.parametrize("state", ["absent", "public", "complete-public"])
+def test_private_staging_refuses_either_destination_before_any_push(
+    checkout, stores, destination, state, tmp_path
+):
     layout, _, proof = checkout
+    if state == "complete-public":
+        # Only the public package is already complete. The other package needs writes.
+        reference = Disposable(tmp_path / "reference")
+        for package in IDS:
+            Layout(Path(reference.endpoint(package)))
+        promote_checkout(layout.path, proof, IDS, reference, reference.catalog)
+        shutil.copytree(reference.endpoint(destination), stores.endpoint(destination), dirs_exist_ok=True)
 
     def catalog(package):
         meta, rows = stores.catalog(package)
-        return (meta, rows) if rows or package == RELEASES else (None, [])
+        if package == destination:
+            if state == "absent":
+                return None, []
+            meta["visibility"] = "public"
+        return meta, rows
 
-    ids = {**IDS, ARGO: "absent"}
-    result = promote_checkout(layout.path, proof, ids, stores, catalog)
-    assert result["status"] == "review-new-packages" and len(result["copied"]) == 1
-    stores.writes.clear()
-    with pytest.raises(ValueError, match="identity changed"):
-        promote_checkout(layout.path, proof, ids, stores, catalog)
-    assert not stores.writes
-    assert (
-        len(promote_checkout(layout.path, proof, IDS, stores, catalog)["copied"]) == 3
+    with pytest.raises(ValueError):
+        promote_checkout(layout.path, proof, IDS, stores, catalog)
+    assert stores.writes == []
+
+
+@pytest.mark.parametrize("flag", ["--argo-id", "--releases-id"])
+def test_cli_rejects_absent_instead_of_a_reviewed_id(flag):
+    args = {"--argo-id": "1", "--releases-id": "2"}
+    args[flag] = "absent"
+    result = subprocess.run(
+        [sys.executable, "-I", "-m", "perfeng_promotion", "--promote-checkout", ".",
+         "--argo-id", args["--argo-id"], "--releases-id", args["--releases-id"]],
+        input=b"", capture_output=True, check=False,
     )
+    assert result.returncode == 2
+    assert flag.encode() in result.stderr
 
 
 def test_ghcr_counts_all_pages_and_rejects_incomplete_listing(monkeypatch):
