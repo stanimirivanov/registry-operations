@@ -376,3 +376,91 @@ def test_approved_digest_with_foreign_alias_refused():
     value = digest(b"approved")
     with pytest.raises(ValueError, match="unexpected tag"):
         validate_versions([row(value, ["unreviewed"])], {value: "approved"})
+
+
+def test_pinned_marker_requires_retirement_before_visibility(
+    checkout, stores, tmp_path
+):
+    layout, _, proof = checkout
+    marker = "sha256:06abeb3de53f2649fb3a7a5ceee742e93ddc337598a3b84cf7304c4beee5309b"
+    (tmp_path / "marker.txt").write_bytes(
+        b"Operations disposable GHCR provisioning probe for issue 68.\n"
+    )
+    for package in IDS:
+        subprocess.run(
+            [
+                "oras",
+                "push",
+                "--oci-layout",
+                "--artifact-type",
+                "application/vnd.perfeng.provisioning-probe.v1",
+                "--annotation",
+                "org.opencontainers.image.created=2026-12-09T19:23:46Z",
+                stores.endpoint(package) + ":provisioning-marker",
+                "marker.txt:text/plain",
+            ],
+            cwd=tmp_path,
+            check=True,
+        )
+        assert stores.resolve(package, "provisioning-marker") == marker
+    result = promote_checkout(layout.path, proof, IDS, stores, stores.catalog)
+    assert result["status"] == "retire-marker"
+    assert result["packages"] == {ARGO: 5, RELEASES: 6}
+    stores.writes.clear()
+    retry = promote_checkout(layout.path, proof, IDS, stores, stores.catalog)
+    assert retry == {**result, "copied": []}
+    remaining = set(IDS)
+    for package, package_id in IDS.items():
+        retry = promote_checkout(layout.path, proof, IDS, stores, stores.catalog)
+        assert set(retry["retire"]) == remaining
+        remaining.remove(package)
+        with pytest.raises(ValueError, match="unexpected version"):
+            promote_checkout(
+                layout.path, proof, IDS, stores, stores.catalog, verify_only=True
+            )
+        receipt = result["retire"][package]
+        assert receipt["packageId"] == package_id
+        assert receipt["markerDigest"] == marker
+        assert (
+            stores.resolve(package, receipt["checkoutTag"])
+            == receipt["checkoutDigest"]
+            != marker
+        )
+        subprocess.run(
+            [
+                "oras",
+                "manifest",
+                "delete",
+                "--force",
+                "--oci-layout",
+                stores.endpoint(package) + "@" + marker,
+            ],
+            check=True,
+        )
+    assert (
+        promote_checkout(
+            layout.path, proof, IDS, stores, stores.catalog, verify_only=True
+        )["status"]
+        == "verified"
+    )
+    assert stores.writes == []
+
+
+@pytest.mark.parametrize("tags", [[], ["other"], ["provisioning-marker", "extra"]])
+def test_malformed_provisioning_marker_blocks_both_packages(checkout, stores, tags):
+    layout, _, proof = checkout
+
+    def catalog(package):
+        meta, rows = stores.catalog(package)
+        if package == RELEASES:
+            rows.append(
+                row(
+                    "sha256:06abeb3de53f2649fb3a7a5ceee742e93ddc337598a3b84cf7304c4beee5309b",
+                    tags,
+                )
+            )
+        return meta, rows
+
+    with pytest.raises(ValueError, match="tag"):
+        promote_checkout(layout.path, proof, IDS, stores, catalog)
+    assert stores.writes == []

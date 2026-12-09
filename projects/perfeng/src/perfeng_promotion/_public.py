@@ -11,6 +11,12 @@ APPROVED_PROOF_MANIFEST = (
 )
 
 
+MARKER_DIGEST = (
+    "sha256:06abeb3de53f2649fb3a7a5ceee742e93ddc337598a3b84cf7304c4beee5309b"
+)
+MARKER_TAG = "provisioning-marker"
+
+
 def validate_versions(rows, allowed):
     """Include untagged active versions. A missing approved tag can be resumed."""
     versions = {}
@@ -113,13 +119,22 @@ def inspect(store, catalog, package, expected_id, roots, *, verify_only):
             info["visibility"] == "private",
             f"{package}: staging requires a private package",
         )
-    versions = validate_versions(rows, roots)
+    allowed = roots if verify_only else {**roots, MARKER_DIGEST: MARKER_TAG}
+    versions = validate_versions(rows, allowed)
+    has_marker = MARKER_DIGEST in versions
+    if has_marker:
+        require(
+            versions[MARKER_DIGEST] == [MARKER_TAG],
+            "marker must retain its provisioning tag",
+        )
+        store.read(package, "manifest", MARKER_DIGEST, 4096)
     tags = {tag for assigned in versions.values() for tag in assigned}
     require(tags == store.tags(package), "registry and package tag inventory disagree")
     for value, assigned in versions.items():
         if assigned:
             require(store.resolve(package, assigned[0]) == value, "tag digest changed")
-    return versions
+    versions.pop(MARKER_DIGEST, None)
+    return versions, has_marker
 
 
 def verify_members(store, package, members):
@@ -140,7 +155,7 @@ def promote_checkout(layout, bundle, ids, store, catalog, *, verify_only=False):
 
     def snapshot(package):
         members, roots = packages[package]
-        versions = inspect(
+        versions, _ = inspect(
             store, catalog, package, ids[package], roots, verify_only=verify_only
         )
         if verify_only:
@@ -182,14 +197,24 @@ def promote_checkout(layout, bundle, ids, store, catalog, *, verify_only=False):
                 store.push(package, item, objects[item["digest"]])
             store.push(package, root, objects[value], tag)
             copied.append(value)
+    retire = {}
     for package, (members, roots) in packages.items():
-        versions = inspect(
+        versions, has_marker = inspect(
             store, catalog, package, ids[package], roots, verify_only=False
         )
         require(completed(versions, roots), "incomplete destination version inventory")
         verify_members(store, package, members.values())
+        if has_marker:
+            checkout_digest, checkout_tag = next(iter(roots.items()))
+            retire[package] = {
+                "packageId": ids[package],
+                "markerDigest": MARKER_DIGEST,
+                "checkoutTag": checkout_tag,
+                "checkoutDigest": checkout_digest,
+            }
     return {
-        "status": "verified",
+        "status": "retire-marker" if retire else "verified",
+        **({"retire": retire} if retire else {}),
         "copied": copied,
         "packages": {p: len(m) for p, (m, _) in packages.items()},
     }
