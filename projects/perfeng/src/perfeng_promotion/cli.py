@@ -38,6 +38,7 @@ def main():
         action="store_true",
         help="enroll the approved proof from stdin in the Operations Environment",
     )
+    public.add_argument("--append-checkout", type=Path, metavar="LAYOUT")
     public.add_argument("--promote-checkout", type=Path, metavar="LAYOUT")
     public.add_argument("--verify-checkout", type=Path, metavar="LAYOUT")
     parser.add_argument("--argo-id", type=review_id)
@@ -50,7 +51,7 @@ def main():
             parser.error("proof enrollment takes no overrides")
         enroll_proof(sys.stdin.buffer.read(LIMIT + 1))
         return
-    layout = args.promote_checkout or args.verify_checkout
+    layout = args.promote_checkout or args.verify_checkout or args.append_checkout
     if layout is not None:
         if (
             args.descriptor
@@ -69,6 +70,7 @@ def main():
             PublicStore(),
             catalog,
             verify_only=args.verify_checkout is not None,
+            append=args.append_checkout is not None,
         )
         print(json.dumps(result, indent=2))
         return

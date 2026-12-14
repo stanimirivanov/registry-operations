@@ -464,3 +464,57 @@ def test_malformed_provisioning_marker_blocks_both_packages(checkout, stores, ta
     with pytest.raises(ValueError, match="tag"):
         promote_checkout(layout.path, proof, IDS, stores, catalog)
     assert stores.writes == []
+
+
+@pytest.mark.parametrize(
+    "damage", [None, "missing-prior", "wrong-id", "foreign-version"]
+)
+def test_append_retains_prior_tags_and_resumes(checkout, stores, monkeypatch, damage):
+    from perfeng_promotion import _public
+
+    layout, roots, proof = checkout
+    monkeypatch.setattr(
+        _public, "APPEND_SELECTION", (roots["installer"]["digest"], digest(proof))
+    )
+    monkeypatch.setattr(_public, "APPEND_PROOF", _public.APPROVED_PROOF_MANIFEST)
+    ids = {ARGO: "17786824", RELEASES: "17786830"}
+    historical = {}
+    for package in ids:
+        retained = _public.PRIOR_ROOTS[package.rsplit("/", 1)[1]]
+        historical[package] = {
+            f"sha256-{_public.PRIOR_INSTALLER}-{role}": d
+            for d, role in retained.items()
+        }
+    tags, resolve = stores.tags, stores.resolve
+    monkeypatch.setattr(stores, "tags", lambda p: tags(p) | historical[p].keys())
+    monkeypatch.setattr(
+        stores, "resolve", lambda p, t: historical[p].get(t) or resolve(p, t)
+    )
+
+    def catalog(package):
+        _, rows = stores.catalog(package)
+        rows.extend(row(d, [tag]) for tag, d in historical[package].items())
+        info = {"id": ids[package], "visibility": "public"}
+        if package == RELEASES:
+            if damage == "missing-prior":
+                rows.pop()
+            elif damage == "wrong-id":
+                info["id"] = "999"
+            elif damage == "foreign-version":
+                rows.append(row(digest(b"foreign"), []))
+        return info, rows
+
+    if damage:
+        with pytest.raises(ValueError):
+            promote_checkout(layout.path, proof, ids, stores, catalog, append=True)
+        assert not stores.writes
+        return
+    result = promote_checkout(layout.path, proof, ids, stores, catalog, append=True)
+    assert len(result["copied"]) == 4
+    assert all(tag not in historical[p] for p, _, tag in stores.writes if tag)
+    assert (
+        promote_checkout(layout.path, proof, ids, stores, catalog, append=True)[
+            "copied"
+        ]
+        == []
+    )
