@@ -61,10 +61,31 @@ class PublicStore(Oras):
         )
 
 
-def inputs(layout, bundle):
-    preview = preview_checkout(layout, bundle)
+APPEND_SELECTION = (
+    "sha256:65f89d98cb1b97e5cbdb5d02efdef8e872539d783a3713aa816235d6b8befe78",
+    "sha256:e8d76aa419cd19aa455efd5aad5f4b39bafe14bb764229aacdd8125757f4316b",
+)
+APPEND_PROOF = "sha256:e4c11cce20c7a7db450d12b4661f2a521364035c30b5692618a7aaf0eb4be7cc"
+PRIOR_INSTALLER = "ebf9d514baea58e4ff5f0d28ca627d3bedebc07a06bf9a751f78e6912ac4a518"
+PRIOR_ROOTS = {
+    "argo": {
+        "sha256:f7c84f3e3425d1df188b05b418e61f83179a5ca0c0786e01f133846c5ef99411": "workload",
+        "sha256:742efc483d16e5cca527336df401ff6efc70bfbb703a4a944135f8b5037938ef": "enrollment",
+    },
+    "releases": {
+        "sha256:" + PRIOR_INSTALLER: "installer",
+        "sha256:63ae47b3bbace37a8214085bb4121cea013d6cde1bb8d63e3669f7634d29f759": "provenance",
+    },
+}
+
+
+def inputs(layout, bundle, *, append=False):
+    preview = preview_checkout(
+        layout, bundle, selection=APPEND_SELECTION if append else None
+    )
     require(
-        preview["roots"]["provenance"] == APPROVED_PROOF_MANIFEST,
+        preview["roots"]["provenance"]
+        == (APPEND_PROOF if append else APPROVED_PROOF_MANIFEST),
         "changed proof manifest",
     )
     proof = preview["proofManifest"]
@@ -102,14 +123,29 @@ def inputs(layout, bundle):
     return packages, objects
 
 
-def inspect(store, catalog, package, expected_id, roots, *, verify_only):
+def inspect(store, catalog, package, expected_id, roots, *, verify_only, append=False):
     info, rows = catalog(package)
     require(info is not None, f"{package}: reviewed package missing or inaccessible")
     require(
         str(info["id"]) == expected_id,
         f"{package}: package identity changed; review its grants",
     )
-    if verify_only:
+    prior = {}
+    if append:
+        name = package.rsplit("/", 1)[1]
+        require(info["visibility"] == "public", "append requires a public package")
+        require(
+            str(info["id"]) == {"argo": "17786824", "releases": "17786830"}[name],
+            "wrong public package ID",
+        )
+        prior = {
+            d: f"sha256-{PRIOR_INSTALLER}-{role}"
+            for d, role in PRIOR_ROOTS[name].items()
+        }
+        require(
+            not (prior.keys() & roots.keys()), "release collides with an existing root"
+        )
+    elif verify_only:
         require(
             info["visibility"] in {"private", "public"},
             f"{package}: unknown package visibility",
@@ -119,7 +155,11 @@ def inspect(store, catalog, package, expected_id, roots, *, verify_only):
             info["visibility"] == "private",
             f"{package}: staging requires a private package",
         )
-    allowed = roots if verify_only else {**roots, MARKER_DIGEST: MARKER_TAG}
+    allowed = (
+        {**prior, **roots}
+        if append or verify_only
+        else {**roots, MARKER_DIGEST: MARKER_TAG}
+    )
     versions = validate_versions(rows, allowed)
     has_marker = MARKER_DIGEST in versions
     if has_marker:
@@ -133,6 +173,8 @@ def inspect(store, catalog, package, expected_id, roots, *, verify_only):
     for value, assigned in versions.items():
         if assigned:
             require(store.resolve(package, assigned[0]) == value, "tag digest changed")
+    for value, tag in prior.items():
+        require(versions.pop(value, None) == [tag], "prior release incomplete")
     versions.pop(MARKER_DIGEST, None)
     return versions, has_marker
 
@@ -148,15 +190,23 @@ def completed(versions, roots):
     return versions == {value: [tag] for value, tag in roots.items()}
 
 
-def promote_checkout(layout, bundle, ids, store, catalog, *, verify_only=False):
+def promote_checkout(
+    layout, bundle, ids, store, catalog, *, verify_only=False, append=False
+):
     """Inventory both packages before writing; recheck every version and byte at exit."""
-    packages, objects = inputs(layout, bundle)
+    packages, objects = inputs(layout, bundle, append=append)
     require(set(ids) == set(packages), "wrong destination selection")
 
     def snapshot(package):
         members, roots = packages[package]
         versions, _ = inspect(
-            store, catalog, package, ids[package], roots, verify_only=verify_only
+            store,
+            catalog,
+            package,
+            ids[package],
+            roots,
+            verify_only=verify_only,
+            append=append,
         )
         if verify_only:
             require(
@@ -200,7 +250,13 @@ def promote_checkout(layout, bundle, ids, store, catalog, *, verify_only=False):
     retire = {}
     for package, (members, roots) in packages.items():
         versions, has_marker = inspect(
-            store, catalog, package, ids[package], roots, verify_only=False
+            store,
+            catalog,
+            package,
+            ids[package],
+            roots,
+            verify_only=False,
+            append=append,
         )
         require(completed(versions, roots), "incomplete destination version inventory")
         verify_members(store, package, members.values())

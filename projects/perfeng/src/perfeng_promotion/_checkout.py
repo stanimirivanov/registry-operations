@@ -60,16 +60,20 @@ def verify_bundle(bundle):
     require(digest(bundle) == PROOF, "proof bundle differs from the Operations receipt")
 
 
-def preview_checkout(layout: Path, bundle: bytes):
+def preview_checkout(layout: Path, bundle: bytes, *, selection=None):
     """Return package inventories and the proof manifest without registry access."""
-    verify_bundle(bundle)
+    installer_digest, bundle_digest = selection or (INSTALLER, PROOF)
+    require(
+        digest(bundle) == bundle_digest,
+        "proof bundle differs from the Operations receipt",
+    )
     require(layout.is_dir(), "expected a local OCI layout directory")
     source = str(layout.resolve())
     store = LocalLayout()
-    installer, config, release_objects = _members(store, source, INSTALLER)
+    installer, config, release_objects = _members(store, source, installer_digest)
     argo_package = PACKAGE + "/argo"
     argo_objects = {}
-    roots = {"installer": INSTALLER}
+    roots = {"installer": installer_digest}
     for role in ("enrollment", "workload"):
         package, selected = config[role].split("@")
         require(package == argo_package, "unexpected checkout Argo package")

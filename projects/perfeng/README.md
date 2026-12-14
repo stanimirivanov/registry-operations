@@ -179,3 +179,15 @@ the same test with the enrolled release, set `PERFENG_PUBLIC_LAYOUT` and
 storage. CI also runs the ORAS registry transport against a digest-pinned
 loopback Distribution service with synthetic bytes. These rehearsals model
 GHCR package metadata. Only a live owner review can establish effective grants.
+
+
+## Append package 1.1.1 to the public pair
+
+For Deploy #70 the protected checkout workflow rebuilds Deploy commit
+`87d4d409ed123653570d86c24dcf66ad3871a5aa` and uses the verified
+proof from signing run 49335755149 in the dedicated Environment secret
+`PERFENG_CHECKOUT_111_PROOF_B64`. Supply Argo ID 17786824 and releases
+ID 17786830. The append route checks both public package inventories and
+the prior checkout tags before writing. Retry the same selection after an
+interruption. Compare anonymous installer acquisition and cold Argo rendering
+on the enrolled disposable target before workload activation.
