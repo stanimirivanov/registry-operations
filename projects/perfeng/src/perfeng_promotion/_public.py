@@ -62,19 +62,30 @@ class PublicStore(Oras):
 
 
 APPEND_SELECTION = (
-    "sha256:65f89d98cb1b97e5cbdb5d02efdef8e872539d783a3713aa816235d6b8befe78",
-    "sha256:e8d76aa419cd19aa455efd5aad5f4b39bafe14bb764229aacdd8125757f4316b",
+    "sha256:41c93b3eb07b75bef0bb7e450e0ccb459fd9a3b42727373667335cb70bb2c1df",
+    "sha256:6db6447ad14d34516541b0edca653f31c573c85ed82db2082a59dd5cb86147cf",
 )
-APPEND_PROOF = "sha256:e4c11cce20c7a7db450d12b4661f2a521364035c30b5692618a7aaf0eb4be7cc"
-PRIOR_INSTALLER = "ebf9d514baea58e4ff5f0d28ca627d3bedebc07a06bf9a751f78e6912ac4a518"
-PRIOR_ROOTS = {
-    "argo": {
-        "sha256:f7c84f3e3425d1df188b05b418e61f83179a5ca0c0786e01f133846c5ef99411": "workload",
-        "sha256:742efc483d16e5cca527336df401ff6efc70bfbb703a4a944135f8b5037938ef": "enrollment",
+APPEND_PROOF = "sha256:3d7fbc4b426b8cb83aa80c1626bc9202a76af0fc8efd14dc10cf37b65e2afe3c"
+PRIOR_RELEASES = {
+    "ebf9d514baea58e4ff5f0d28ca627d3bedebc07a06bf9a751f78e6912ac4a518": {
+        "argo": {
+            "sha256:f7c84f3e3425d1df188b05b418e61f83179a5ca0c0786e01f133846c5ef99411": "workload",
+            "sha256:742efc483d16e5cca527336df401ff6efc70bfbb703a4a944135f8b5037938ef": "enrollment",
+        },
+        "releases": {
+            "sha256:ebf9d514baea58e4ff5f0d28ca627d3bedebc07a06bf9a751f78e6912ac4a518": "installer",
+            "sha256:63ae47b3bbace37a8214085bb4121cea013d6cde1bb8d63e3669f7634d29f759": "provenance",
+        },
     },
-    "releases": {
-        "sha256:" + PRIOR_INSTALLER: "installer",
-        "sha256:63ae47b3bbace37a8214085bb4121cea013d6cde1bb8d63e3669f7634d29f759": "provenance",
+    "65f89d98cb1b97e5cbdb5d02efdef8e872539d783a3713aa816235d6b8befe78": {
+        "argo": {
+            "sha256:32f48e29179a670283309fe9945d7593ddfe6588f8e8cb6d2d380ae19e12b3af": "workload",
+            "sha256:f52e94b44397532a1ad4933d6edd99aae99832f353049c1842d36fd8f01f2d48": "enrollment",
+        },
+        "releases": {
+            "sha256:65f89d98cb1b97e5cbdb5d02efdef8e872539d783a3713aa816235d6b8befe78": "installer",
+            "sha256:e4c11cce20c7a7db450d12b4661f2a521364035c30b5692618a7aaf0eb4be7cc": "provenance",
+        },
     },
 }
 
@@ -139,8 +150,9 @@ def inspect(store, catalog, package, expected_id, roots, *, verify_only, append=
             "wrong public package ID",
         )
         prior = {
-            d: f"sha256-{PRIOR_INSTALLER}-{role}"
-            for d, role in PRIOR_ROOTS[name].items()
+            d: f"sha256-{installer}-{role}"
+            for installer, packages in PRIOR_RELEASES.items()
+            for d, role in packages[name].items()
         }
         require(
             not (prior.keys() & roots.keys()), "release collides with an existing root"
