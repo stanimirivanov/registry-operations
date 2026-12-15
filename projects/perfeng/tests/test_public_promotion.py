@@ -480,11 +480,12 @@ def test_append_retains_prior_tags_and_resumes(checkout, stores, monkeypatch, da
     ids = {ARGO: "17786824", RELEASES: "17786830"}
     historical = {}
     for package in ids:
-        retained = _public.PRIOR_ROOTS[package.rsplit("/", 1)[1]]
         historical[package] = {
-            f"sha256-{_public.PRIOR_INSTALLER}-{role}": d
-            for d, role in retained.items()
+            f"sha256-{installer}-{role}": d
+            for installer, prior in _public.PRIOR_RELEASES.items()
+            for d, role in prior[package.rsplit("/", 1)[1]].items()
         }
+    assert all(len(tags) == 4 for tags in historical.values())
     tags, resolve = stores.tags, stores.resolve
     monkeypatch.setattr(stores, "tags", lambda p: tags(p) | historical[p].keys())
     monkeypatch.setattr(
