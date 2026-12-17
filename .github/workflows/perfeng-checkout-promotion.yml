@@ -30,14 +30,14 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           repository: stanimirivanov/perfeng-deploy
-          ref: f38425c8097ff11984d4ea4296083fc9898f2a85
+          ref: 148801c5bf772055d052eed92fd6dcdad2d671cf
           persist-credentials: false
           fetch-depth: 0
       - uses: ./.github/actions/stage-preparation-policy
       - uses: ./.github/actions/build-candidate
         with:
           source: selected-release
-          release_revision: f38425c8097ff11984d4ea4296083fc9898f2a85
+          release_revision: 148801c5bf772055d052eed92fd6dcdad2d671cf
       - name: Check out protected Operations code
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -51,7 +51,7 @@ jobs:
         working-directory: operations/projects/perfeng
         env:
           GH_TOKEN: ${{ github.token }}
-          PROOF: ${{ secrets.PERFENG_CHECKOUT_49608580765_PROOF_B64 }}
+          PROOF: ${{ secrets.PERFENG_CHECKOUT_50076215763_PROOF_B64 }}
           ARGO_ID: ${{ inputs.argo_id }}
           RELEASES_ID: ${{ inputs.releases_id }}
         run: |

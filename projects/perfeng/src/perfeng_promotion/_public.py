@@ -62,10 +62,10 @@ class PublicStore(Oras):
 
 
 APPEND_SELECTION = (
-    "sha256:41c93b3eb07b75bef0bb7e450e0ccb459fd9a3b42727373667335cb70bb2c1df",
-    "sha256:6db6447ad14d34516541b0edca653f31c573c85ed82db2082a59dd5cb86147cf",
+    "sha256:f5d01d594cffc8de6ddd851d6f42b09de5d792d6b6f43426f60cdef05e6f2c65",
+    "sha256:ad56c98bc4d14471e5cbf083b5ab32fbee6cfae538b46bd6692b294c3428ec18",
 )
-APPEND_PROOF = "sha256:3d7fbc4b426b8cb83aa80c1626bc9202a76af0fc8efd14dc10cf37b65e2afe3c"
+APPEND_PROOF = "sha256:a503c1692dcf7f603f92316977187cbf382a56a49849b4012a8fb033ad6c14e9"
 PRIOR_RELEASES = {
     "ebf9d514baea58e4ff5f0d28ca627d3bedebc07a06bf9a751f78e6912ac4a518": {
         "argo": {
@@ -85,6 +85,16 @@ PRIOR_RELEASES = {
         "releases": {
             "sha256:65f89d98cb1b97e5cbdb5d02efdef8e872539d783a3713aa816235d6b8befe78": "installer",
             "sha256:e4c11cce20c7a7db450d12b4661f2a521364035c30b5692618a7aaf0eb4be7cc": "provenance",
+        },
+    },
+    "41c93b3eb07b75bef0bb7e450e0ccb459fd9a3b42727373667335cb70bb2c1df": {
+        "argo": {
+            "sha256:5fcc554d63c51548ee6b7d2079bb8cef5f709eac0746f5f83f30bb06d770d859": "workload",
+            "sha256:00ebd801e27f7d05bfe8e82e6aeeee56971aecfe570b9b56392e0ee1e4f1f328": "enrollment",
+        },
+        "releases": {
+            "sha256:41c93b3eb07b75bef0bb7e450e0ccb459fd9a3b42727373667335cb70bb2c1df": "installer",
+            "sha256:3d7fbc4b426b8cb83aa80c1626bc9202a76af0fc8efd14dc10cf37b65e2afe3c": "provenance",
         },
     },
 }
