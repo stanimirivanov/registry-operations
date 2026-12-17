@@ -485,7 +485,7 @@ def test_append_retains_prior_tags_and_resumes(checkout, stores, monkeypatch, da
             for installer, prior in _public.PRIOR_RELEASES.items()
             for d, role in prior[package.rsplit("/", 1)[1]].items()
         }
-    assert all(len(tags) == 4 for tags in historical.values())
+    assert all(len(tags) == 6 for tags in historical.values())
     tags, resolve = stores.tags, stores.resolve
     monkeypatch.setattr(stores, "tags", lambda p: tags(p) | historical[p].keys())
     monkeypatch.setattr(

@@ -181,13 +181,13 @@ loopback Distribution service with synthetic bytes. These rehearsals model
 GHCR package metadata. Only a live owner review can establish effective grants.
 
 
-## Append the reviewed Console upgrade to the public pair
+## Append the reviewed SeaweedFS 4.58 release to the public pair
 
-For Deploy #70 the protected checkout workflow rebuilds Deploy commit
-`f38425c8097ff11984d4ea4296083fc9898f2a85` and uses the verified
-proof from signing run 49608580765 in the dedicated Environment secret
-`PERFENG_CHECKOUT_49608580765_PROOF_B64`. Supply Argo ID 17786824 and releases
+For Deploy #170 the protected checkout workflow rebuilds Deploy commit
+`148801c5bf772055d052eed92fd6dcdad2d671cf` and uses the verified
+proof from signing run 50076215763 in the dedicated Environment secret
+`PERFENG_CHECKOUT_50076215763_PROOF_B64`. Supply Argo ID 17786824 and releases
 ID 17786830. The append route checks both public package inventories and
-the prior checkout tags before writing. Retry the same selection after an
+all three prior releases’ checkout tags before writing. Retry the same selection after an
 interruption. Compare anonymous installer acquisition and cold Argo rendering
 on the enrolled disposable target before workload activation.
