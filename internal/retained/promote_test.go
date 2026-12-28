@@ -1,0 +1,192 @@
+package retained
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestUnreviewedSelection(t *testing.T) {
+	_, err := Promote(t.Context(), Layouts{}, "sha256:"+strings.Repeat("2", 64), "", Receipt{}, nil)
+	if err == nil || !strings.Contains(err.Error(), "reviewed synthetic") {
+		t.Fatalf("expected early selection refusal: %v", err)
+	}
+}
+
+func TestRetainedLayouts(t *testing.T) {
+	for _, mode := range []string{"repeat", "subject", "materials", "signer", "missing-layer", "interruption-conflict", "oversize"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			s := Layouts{t.TempDir(), t.TempDir()}
+			write := func(path string, data []byte) {
+				t.Helper()
+				if err := os.WriteFile(path, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, base := range []string{s.Source, s.Destination} {
+				for _, pkg := range []string{"argo", "releases"} {
+					path := filepath.Join(base, pkg)
+					if err := os.MkdirAll(filepath.Join(path, "blobs", "sha256"), 0700); err != nil {
+						t.Fatal(err)
+					}
+					write(filepath.Join(path, "oci-layout"), []byte(`{"imageLayoutVersion":"1.0.0"}`))
+					write(filepath.Join(path, "index.json"), []byte(`{"schemaVersion":2,"manifests":[]}`))
+				}
+			}
+			type object map[string]any
+			wire := func(v any) []byte {
+				b, err := json.Marshal(v)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return b
+			}
+			value := func(d object) string { return d["digest"].(string) }
+			indices := map[string][]object{}
+			put := func(pkg, media string, b []byte) object {
+				h := fmt.Sprintf("%x", sha256.Sum256(b))
+				write(filepath.Join(s.Source, pkg, "blobs", "sha256", h), b)
+				return object{"size": len(b), "mediaType": media, "digest": "sha256:" + h}
+			}
+			manifest := func(pkg string, m object) object {
+				m["mediaType"] = manifestType
+				m["schemaVersion"] = 2
+				d := put(pkg, manifestType, wire(m))
+				indices[pkg] = append(indices[pkg], d)
+				write(filepath.Join(s.Source, pkg, "index.json"), wire(object{"schemaVersion": 2, "manifests": indices[pkg]}))
+				return d
+			}
+			empty := func(pkg string) object { return put(pkg, "application/vnd.oci.empty.v1+json", []byte("{}")) }
+			refs := map[string]string{}
+			for _, role := range []string{"enrollment", "workload"} {
+				d := manifest("argo", object{"config": empty("argo"), "layers": []object{put("argo", "text/plain", []byte(role))}})
+				refs[role] = retainedPackage + "/argo@" + value(d)
+			}
+			installer := manifest("releases", object{"config": put("releases", "application/json", wire(refs)), "layers": []object{put("releases", "text/plain", []byte("installer"))}})
+			selected := value(installer)
+			stmt := wire(object{"subject": []object{{"name": retainedPackage + "/releases", "digest": object{"sha256": selected[7:]}}}})
+			payload := stmt
+			if mode == "materials" {
+				payload = []byte(`{"wrong":"materials"}`)
+			}
+			bundle := wire(object{"dsseEnvelope": object{"payloadType": "application/vnd.in-toto+json", "payload": base64.StdEncoding.EncodeToString(payload)}, "verificationMaterial": object{"tlogEntries": []object{{"inclusionProof": object{"checkpoint": object{"envelope": "test"}}}}}})
+			layer := put("releases", bundleType, bundle)
+			subject := installer
+			if mode == "subject" {
+				subject = empty("releases")
+			}
+			proof := value(manifest("releases", object{"artifactType": bundleType, "subject": subject, "config": empty("releases"), "layers": []object{layer}}))
+			refs["installer"] = retainedPackage + "/releases@" + selected
+			refs["provenance"] = retainedPackage + "/releases@" + proof
+			r := Receipt{selected, stmt}
+			installerBytes, err := os.ReadFile(filepath.Join(s.Source, "releases", "blobs", "sha256", selected[7:]))
+			if err != nil {
+				t.Fatal(err)
+			}
+			verify := func(document, signature []byte) error {
+				if !bytes.Equal(document, installerBytes) || !bytes.Equal(signature, bundle) {
+					t.Fatal("wrong verification input")
+				}
+				if mode == "signer" {
+					return errors.New("untrusted signer")
+				}
+				return nil
+			}
+			run := func(cp copier) (map[string]string, error) { return promote(ctx, s, selected, proof, r, verify, cp) }
+			tags := func(pkg string) []string {
+				b, err := exec.Command("oras", "repo", "tags", "--oci-layout", filepath.Join(s.Destination, pkg)).Output()
+				if err != nil {
+					t.Fatal(err)
+				}
+				return strings.Fields(string(b))
+			}
+			switch mode {
+			case "oversize":
+				b, err := read(ctx, filepath.Join(s.Source, "releases"), "manifest", selected, 1)
+				if b != nil || err == nil || !strings.Contains(err.Error(), "exceeds synthetic fixture budget") {
+					t.Fatalf("budget result %v", err)
+				}
+			case "subject", "materials", "signer":
+				_, err := run(copyRoot)
+				reason := map[string]string{"subject": "proof does not bind", "materials": "wrong signed subject", "signer": "untrusted signer"}[mode]
+				if err == nil || !strings.Contains(err.Error(), reason) || len(tags("argo"))+len(tags("releases")) != 0 {
+					t.Fatalf("wrong refusal %v", err)
+				}
+			case "missing-layer":
+				removed := false
+				_, err := run(func(ctx context.Context, src, dst, d, tag string) error {
+					if err := copyRoot(ctx, src, dst, d, tag); err != nil {
+						return err
+					}
+					if strings.HasSuffix(tag, "-provenance") {
+						if err := os.Remove(filepath.Join(dst, "blobs", "sha256", value(layer)[7:])); err != nil {
+							t.Fatal(err)
+						}
+						removed = true
+					}
+					return nil
+				})
+				if !removed || err == nil {
+					t.Fatal("lost proof layer must prevent success")
+				}
+			case "repeat", "interruption-conflict":
+				if mode == "interruption-conflict" {
+					stop := errors.New("interrupted")
+					_, err := run(func(ctx context.Context, src, dst, d, tag string) error {
+						if strings.HasSuffix(tag, "-installer") {
+							return stop
+						}
+						return copyRoot(ctx, src, dst, d, tag)
+					})
+					if !errors.Is(err, stop) || len(tags("argo")) != 2 || len(tags("releases")) != 0 {
+						t.Fatalf("interrupted state %v", err)
+					}
+				}
+				got, err := run(func(ctx context.Context, src, dst, d, tag string) error {
+					if mode == "interruption-conflict" && dst == s.path(true, "argo") {
+						t.Fatal("replayed accepted copy")
+					}
+					return copyRoot(ctx, src, dst, d, tag)
+				})
+				if err != nil || !reflect.DeepEqual(got, refs) {
+					t.Fatalf("wrong result %v %v", got, err)
+				}
+				got, err = run(func(context.Context, string, string, string, string) error { return errors.New("redundant copy") })
+				if err != nil || !reflect.DeepEqual(got, refs) {
+					t.Fatalf("retry %v", err)
+				}
+				if mode == "interruption-conflict" {
+					tag := strings.ReplaceAll(selected, ":", "-") + "-provenance"
+					if err := copyRoot(ctx, s.path(false, "releases"), s.path(true, "releases"), selected, tag); err != nil {
+						t.Fatal(err)
+					}
+					_, err := run(copyRoot)
+					if err == nil || !strings.Contains(err.Error(), "conflicts") {
+						t.Fatalf("expected conflict: %v", err)
+					}
+					got, err := resolve(ctx, s.path(true, "releases"), tag)
+					if err != nil || got != selected {
+						t.Fatal("overwrote conflicting tag")
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestAmbiguousStatementRefused(t *testing.T) {
+	if equalJSON([]byte(`{"subject":"other","subject":"approved"}`), []byte(`{"subject":"approved"}`)) {
+		t.Fatal("duplicate key concealed an unreviewed subject")
+	}
+}

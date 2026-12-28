@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -64,10 +66,41 @@ func TestPreviewInventory(t *testing.T) {
 			if len(p.Packages[Package+"/argo"]) != 5 || len(p.Packages[Package+"/releases"]) != 6 || p.Roots["workload"] != wr.Digest || p.Roots["enrollment"] != er.Digest || p.Roots["installer"] != installer.Digest {
 				t.Fatal("wrong inventory")
 			}
+			again, err := preview(layout, proof, installer.Digest, fmt.Sprintf("sha256:%x", sha256.Sum256(proof)))
+			if err != nil || !reflect.DeepEqual(p, again) {
+				t.Fatal("unstable preview")
+			}
+			checkProducerInventory(t, p, installer, installCfg, er, wr, cfg, en, work, put("text/plain", "installer"), proof)
 			wire, _ := json.Marshal(p)
 			if strings.Contains(string(wire), extra.Digest) || strings.Contains(string(wire), string(proof)) {
 				t.Fatal("unreviewed disclosure")
 			}
 		})
+	}
+}
+
+func checkProducerInventory(t *testing.T, p Preview, installer, config, enrollment, workload, shared, en, work, layer Descriptor, proof []byte) {
+	t.Helper()
+	// Independent producer key order and jq indentation, including the terminal LF.
+	desc := func(d Descriptor, indent string) string {
+		return fmt.Sprintf("{\n%s  \"mediaType\": %q,\n%s  \"digest\": %q,\n%s  \"size\": %d\n%s}", indent, d.MediaType, indent, d.Digest, indent, d.Size, indent)
+	}
+	bundle := Descriptor{"application/vnd.dev.sigstore.bundle.v0.3+json", fmt.Sprintf("sha256:%x", sha256.Sum256(proof)), len(proof)}
+	raw := fmt.Sprintf("{\n  \"schemaVersion\": 2,\n  \"mediaType\": %q,\n  \"artifactType\": %q,\n  \"config\": %s,\n  \"layers\": [\n    %s\n  ],\n  \"subject\": %s\n}\n", "application/vnd.oci.image.manifest.v1+json", bundle.MediaType, desc(shared, "  "), desc(bundle, "    "), desc(installer, "  "))
+	ref := Descriptor{"application/vnd.oci.image.manifest.v1+json", fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(raw))), len(raw)}
+	got, err := json.MarshalIndent(p.ProofManifest, "", "  ")
+	if err != nil || string(got)+"\n" != raw || p.Roots["provenance"] != ref.Digest {
+		t.Fatal("producer manifest mismatch")
+	}
+	want := map[string][]Descriptor{Package + "/argo": {shared, enrollment, workload, en, work}, Package + "/releases": {installer, config, layer, shared, bundle, ref}}
+	if len(p.Packages) != len(want) {
+		t.Fatal("unexpected package")
+	}
+	for pkg, items := range want {
+		for _, item := range items {
+			if !slices.Contains(p.Packages[pkg], item) {
+				t.Fatalf("missing %s from %s", item.Digest, pkg)
+			}
+		}
 	}
 }
