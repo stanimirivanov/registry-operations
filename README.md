@@ -13,3 +13,5 @@ Operations maintains shared promotion procedures here and reviews changes to eac
 For a new enrollment, add `projects/<project>/README.md` and a row above in the same PR. Identify the project owner, candidate publisher, retained packages, readers, approval authority and provider qualification record. Review access separately before provisioning it. A directory documents ownership; GitHub grants package access to the repository identity. Every project that grants this repository Write must trust the shared Operations workflows across its retained packages. Projects requiring stronger isolation need separate promotion identities.
 
 Keep signing keys, cluster credentials and private handoff material in their approved custody.
+
+The [offline Go example](internal/promotion/README.md) shows how Operations can recover the four private Perfeng references by request ID. It uses synthetic custody and grants no promotion or installation authority.
