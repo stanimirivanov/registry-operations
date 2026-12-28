@@ -81,13 +81,7 @@ func TestPreviewInventory(t *testing.T) {
 
 func checkProducerInventory(t *testing.T, p Preview, installer, config, enrollment, workload, shared, en, work, layer Descriptor, proof []byte) {
 	t.Helper()
-	// Independent producer key order and jq indentation, including the terminal LF.
-	desc := func(d Descriptor, indent string) string {
-		return fmt.Sprintf("{\n%s  \"mediaType\": %q,\n%s  \"digest\": %q,\n%s  \"size\": %d\n%s}", indent, d.MediaType, indent, d.Digest, indent, d.Size, indent)
-	}
-	bundle := Descriptor{"application/vnd.dev.sigstore.bundle.v0.3+json", fmt.Sprintf("sha256:%x", sha256.Sum256(proof)), len(proof)}
-	raw := fmt.Sprintf("{\n  \"schemaVersion\": 2,\n  \"mediaType\": %q,\n  \"artifactType\": %q,\n  \"config\": %s,\n  \"layers\": [\n    %s\n  ],\n  \"subject\": %s\n}\n", "application/vnd.oci.image.manifest.v1+json", bundle.MediaType, desc(shared, "  "), desc(bundle, "    "), desc(installer, "  "))
-	ref := Descriptor{"application/vnd.oci.image.manifest.v1+json", fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(raw))), len(raw)}
+	raw, bundle, ref := producerProof(installer, shared, proof)
 	got, err := json.MarshalIndent(p.ProofManifest, "", "  ")
 	if err != nil || string(got)+"\n" != raw || p.Roots["provenance"] != ref.Digest {
 		t.Fatal("producer manifest mismatch")
@@ -103,4 +97,14 @@ func checkProducerInventory(t *testing.T, p Preview, installer, config, enrollme
 			}
 		}
 	}
+}
+func producerProof(installer, shared Descriptor, proof []byte) (string, Descriptor, Descriptor) {
+	// Independent producer key order and jq indentation, including the terminal LF.
+	desc := func(d Descriptor, indent string) string {
+		return fmt.Sprintf("{\n%s  \"mediaType\": %q,\n%s  \"digest\": %q,\n%s  \"size\": %d\n%s}", indent, d.MediaType, indent, d.Digest, indent, d.Size, indent)
+	}
+	bundle := Descriptor{"application/vnd.dev.sigstore.bundle.v0.3+json", fmt.Sprintf("sha256:%x", sha256.Sum256(proof)), len(proof)}
+	raw := fmt.Sprintf("{\n  \"schemaVersion\": 2,\n  \"mediaType\": %q,\n  \"artifactType\": %q,\n  \"config\": %s,\n  \"layers\": [\n    %s\n  ],\n  \"subject\": %s\n}\n", "application/vnd.oci.image.manifest.v1+json", bundle.MediaType, desc(shared, "  "), desc(bundle, "    "), desc(installer, "  "))
+	ref := Descriptor{"application/vnd.oci.image.manifest.v1+json", fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(raw))), len(raw)}
+	return raw, bundle, ref
 }

@@ -1,0 +1,350 @@
+package checkout
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+type rehearsal struct {
+	layoutStore
+	rows            map[string][]Version
+	bindingsFixture map[string][]Version
+	ids, visibility map[string]string
+	writes          []string
+	lose            bool
+}
+
+func (s *rehearsal) catalog(ctx context.Context, pkg string) (inventory, error) {
+	roots, err := s.index(pkg)
+	if err != nil {
+		return inventory{}, err
+	}
+	return inventory{s.ids[pkg], s.visibility[pkg], append(slices.Clone(s.rows[pkg]), roots...)}, nil
+}
+func (s *rehearsal) bindings(ctx context.Context, pkg string) (map[string]string, error) {
+	m, err := s.layoutStore.bindings(ctx, pkg)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range s.bindingsFixture[pkg] {
+		for _, tag := range row.Tags {
+			m[tag] = row.Digest
+		}
+	}
+	return m, nil
+}
+func (s *rehearsal) push(ctx context.Context, pkg string, d Descriptor, b []byte, tag string) error {
+	s.writes = append(s.writes, pkg)
+	if err := s.layoutStore.push(ctx, pkg, d, b, tag); err != nil {
+		return err
+	}
+	if s.lose && strings.HasSuffix(tag, "-workload") {
+		return errors.New("lost acknowledgement")
+	}
+	return nil
+}
+func setup(t *testing.T, mode operation) (*rehearsal, selection) {
+	t.Helper()
+	dir := t.TempDir()
+	s := &rehearsal{layoutStore: layoutStore{dir: dir}, ids: map[string]string{argo: "1", releases: "2"}, visibility: map[string]string{argo: "private", releases: "private"}}
+	if mode == appendPublic {
+		s.rows = historical(t)
+		s.bindingsFixture = historical(t)
+		s.ids = map[string]string{argo: "17786824", releases: "17786830"}
+		s.visibility = map[string]string{argo: "public", releases: "public"}
+	}
+	write := func(path string, data []byte) {
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"argo", "releases", "source"} {
+		base := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Join(base, "blobs", "sha256"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		write(filepath.Join(base, "oci-layout"), []byte(`{"imageLayoutVersion":"1.0.0"}`))
+		write(filepath.Join(base, "index.json"), []byte(`{"schemaVersion":2,"manifests":[]}`))
+	}
+	source := filepath.Join(dir, "source")
+	put := func(media string, b []byte) Descriptor {
+		h := fmt.Sprintf("%x", sha256.Sum256(b))
+		write(filepath.Join(source, "blobs", "sha256", h), b)
+		return Descriptor{media, "sha256:" + h, len(b)}
+	}
+	root := func(cfg Descriptor, role string) Descriptor {
+		b, err := json.Marshal(Manifest{Schema: 2, MediaType: manifestType, Config: cfg, Layers: []Descriptor{put("text/plain", []byte(role))}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return put(manifestType, b)
+	}
+	empty := put("application/vnd.oci.empty.v1+json", []byte("{}"))
+	en, work := root(empty, "enrollment"), root(empty, "workload")
+	cfg := put("application/json", []byte(fmt.Sprintf(`{"enrollment":"%s@%s","workload":"%s@%s"}`, argo, en.Digest, argo, work.Digest)))
+	installer := root(cfg, "installer")
+	index, err := json.Marshal(struct {
+		Schema int          `json:"schemaVersion"`
+		Roots  []Descriptor `json:"manifests"`
+	}{2, []Descriptor{en, work, installer}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(source, "index.json"), index)
+	proof := []byte("synthetic recovered bundle")
+	_, _, expected := producerProof(installer, empty, proof)
+	return s, selection{source, proof, installer.Digest, fmt.Sprintf("sha256:%x", sha256.Sum256(proof)), expected.Digest, map[string]string{argo: s.ids[argo], releases: s.ids[releases]}}
+}
+func TestMissingHistoryStopsAllWrites(t *testing.T) {
+	s, input := setup(t, appendPublic)
+	for pkg, rows := range s.rows {
+		for i := range rows {
+			s.rows[pkg] = slices.Delete(slices.Clone(rows), i, i+1)
+			_, err := publish(t.Context(), input, s, appendPublic)
+			if err == nil || !strings.Contains(err.Error(), "prior release incomplete") || len(s.writes) != 0 {
+				t.Fatalf("%s/%d: %v writes %v", pkg, i, err, s.writes)
+			}
+			s.rows[pkg] = rows
+		}
+	}
+}
+
+func TestAppendRecovery(t *testing.T) {
+	s, in := setup(t, appendPublic)
+	for _, damage := range []string{"wrong-id", "foreign-version", "changed-proof"} {
+		t.Run(damage, func(t *testing.T) {
+			original := s.ids[releases]
+			rows := s.rows[releases]
+			request := in
+			switch damage {
+			case "wrong-id":
+				s.ids[releases] = "999"
+			case "foreign-version":
+				s.rows[releases] = append(rows, Version{"sha256:" + strings.Repeat("a", 64), []string{}})
+			case "changed-proof":
+				request.manifest = "sha256:" + strings.Repeat("b", 64)
+			}
+			_, err := publish(t.Context(), request, s, appendPublic)
+			if err == nil || len(s.writes) != 0 {
+				t.Fatalf("expected refusal before writes: %v", err)
+			}
+			s.ids[releases] = original
+			s.rows[releases] = rows
+		})
+	}
+	got, err := publish(t.Context(), in, s, appendPublic)
+	if err != nil || len(got.Copied) != 4 {
+		t.Fatalf("append: %+v %v", got, err)
+	}
+	for pkg, prior := range historical(t) {
+		index, err := s.index(pkg)
+		if err != nil || len(index) != 2 {
+			t.Fatalf("new roots: %v %v", index, err)
+		}
+		for _, row := range prior {
+			for _, current := range index {
+				if slices.Contains(current.Tags, row.Tags[0]) {
+					t.Fatal("overwrote prior tag")
+				}
+			}
+		}
+	}
+	s.writes = nil
+	got, err = publish(t.Context(), in, s, appendPublic)
+	if err != nil || len(got.Copied) != 0 || len(s.writes) != 0 {
+		t.Fatalf("retry: %+v %v", got, err)
+	}
+}
+
+func TestLostAcknowledgement(t *testing.T) {
+	s, in := setup(t, stage)
+	s.lose = true
+	_, err := publish(t.Context(), in, s, stage)
+	if err == nil || !strings.Contains(err.Error(), "lost acknowledgement") || len(s.writes) != 6 || slices.Contains(s.writes, releases) {
+		t.Fatalf("interruption: %v %v", err, s.writes)
+	}
+	for pkg, count := range map[string]int{argo: 2, releases: 0} {
+		roots, err := s.index(pkg)
+		if err != nil || len(roots) != count {
+			t.Fatal("unexpected persisted state", roots, err)
+		}
+	}
+	fresh := &rehearsal{layoutStore: s.layoutStore, ids: s.ids, visibility: s.visibility}
+	got, err := publish(t.Context(), in, fresh, stage)
+	if err != nil || len(got.Copied) != 2 || got.Packages[argo] != 5 || got.Packages[releases] != 6 || len(fresh.writes) != 6 || slices.Contains(fresh.writes, argo) {
+		t.Fatalf("recovery: %+v %v %v", got, err, fresh.writes)
+	}
+	fresh.writes = nil
+	for _, mode := range []operation{stage, verifyOnly} {
+		got, err = publish(t.Context(), in, fresh, mode)
+		if err != nil || len(got.Copied) != 0 || len(fresh.writes) != 0 {
+			t.Fatalf("retry: %+v %v", got, err)
+		}
+	}
+}
+
+func TestStagingPreflight(t *testing.T) {
+	for _, pkg := range []string{argo, releases} {
+		for _, state := range []string{"absent", "public", "complete-public", "identity", "untagged"} {
+			t.Run(filepath.Base(pkg)+"/"+state, func(t *testing.T) {
+				s, in := setup(t, stage)
+				reason := "staging requires a private package"
+				switch state {
+				case "absent":
+					delete(s.ids, pkg)
+					reason = "reviewed package missing or inaccessible"
+				case "identity":
+					s.ids[pkg] = "999"
+					reason = "package identity changed"
+				case "untagged":
+					s.rows = map[string][]Version{pkg: {{"sha256:" + strings.Repeat("3", 64), []string{}}}}
+					reason = "unexpected version"
+				case "public":
+					s.visibility[pkg] = "public"
+				case "complete-public":
+					ref, source := setup(t, stage)
+					if _, err := publish(t.Context(), source, ref, stage); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Rename(s.path(pkg), s.path(pkg)+"-empty"); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Rename(ref.path(pkg), s.path(pkg)); err != nil {
+						t.Fatal(err)
+					}
+					s.visibility[pkg] = "public"
+				}
+				_, err := publish(t.Context(), in, s, stage)
+				if err == nil || !strings.Contains(err.Error(), reason) || len(s.writes) != 0 {
+					t.Fatalf("expected %q before first write, got %v %v", reason, err, s.writes)
+				}
+			})
+		}
+	}
+}
+func TestVerifyAndCorruption(t *testing.T) {
+	s, in := setup(t, stage)
+	if _, err := publish(t.Context(), in, s, verifyOnly); err == nil || !strings.Contains(err.Error(), "verification-only") || len(s.writes) != 0 {
+		t.Fatal("incomplete verification", err)
+	}
+	if _, err := publish(t.Context(), in, s, stage); err != nil {
+		t.Fatal(err)
+	}
+	s.writes = nil
+	s.visibility[argo] = "public"
+	got, err := publish(t.Context(), in, s, verifyOnly)
+	if err != nil || got.Status != "verified" || len(got.Copied) != 0 || got.Packages[argo] != 5 || got.Packages[releases] != 6 || len(s.writes) != 0 {
+		t.Fatal("verification during visibility change", got, err)
+	}
+	s.visibility[argo] = "private"
+	path := filepath.Join(s.path(argo), "blobs", "sha256", fmt.Sprintf("%x", sha256.Sum256([]byte("workload"))))
+	if err := os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("xxxxxxxx"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := publish(t.Context(), in, s, stage); err == nil || !strings.Contains(err.Error(), "wrong destination bytes") || len(s.writes) != 0 {
+		t.Fatal("corrupt resume", err)
+	}
+}
+
+func TestMarkerRetirement(t *testing.T) {
+	const pinned = "sha256:06abeb3de53f2649fb3a7a5ceee742e93ddc337598a3b84cf7304c4beee5309b"
+	s, in := setup(t, stage)
+	for _, tags := range [][]string{{}, {"other"}, {"provisioning-marker", "extra"}} {
+		s.rows = map[string][]Version{releases: {{pinned, tags}}}
+		if _, err := publish(t.Context(), in, s, stage); err == nil || !strings.Contains(err.Error(), "tag") || len(s.writes) != 0 {
+			t.Fatalf("marker tags %v: %v", tags, err)
+		}
+	}
+	s.rows = nil
+	if err := os.WriteFile(filepath.Join(s.dir, "marker.txt"), []byte("Operations disposable GHCR provisioning probe for issue 68.\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, pkg := range []string{argo, releases} {
+		cmd := exec.Command("oras", "push", "--oci-layout", "--artifact-type", "application/vnd.perfeng.provisioning-probe.v1", "--annotation", "org.opencontainers.image.created=2026-12-09T19:23:46Z", s.path(pkg)+":provisioning-marker", "marker.txt:text/plain")
+		cmd.Dir = s.dir
+		if err := cmd.Run(); err != nil {
+			t.Fatal(err)
+		}
+		bindings, err := s.bindings(t.Context(), pkg)
+		if err != nil || bindings["provisioning-marker"] != pinned {
+			t.Fatal("unexpected marker", bindings, err)
+		}
+	}
+	got, err := publish(t.Context(), in, s, stage)
+	if err != nil || got.Status != "retire-marker" || got.Packages[argo] != 5 || got.Packages[releases] != 6 {
+		t.Fatal(got, err)
+	}
+	s.writes = nil
+	for i, pkg := range []string{argo, releases} {
+		retry, err := publish(t.Context(), in, s, stage)
+		if err != nil || retry.Status != "retire-marker" || len(retry.Copied) != 0 || len(retry.Retire) != 2-i {
+			t.Fatal(retry, err)
+		}
+		if _, err := publish(t.Context(), in, s, verifyOnly); err == nil || !strings.Contains(err.Error(), "unexpected version") {
+			t.Fatal("marker during verification", err)
+		}
+		receipt := retry.Retire[pkg]
+		tags, err := s.bindings(t.Context(), pkg)
+		if err != nil || receipt != got.Retire[pkg] || receipt.PackageID != in.ids[pkg] || receipt.MarkerDigest != pinned || receipt.CheckoutDigest == pinned || receipt.CheckoutDigest == "" || tags[receipt.CheckoutTag] != receipt.CheckoutDigest {
+			t.Fatal("unexpected retirement receipt", receipt, err)
+		}
+		if err := exec.Command("oras", "manifest", "delete", "--force", "--oci-layout", s.path(pkg)+"@"+pinned).Run(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err = publish(t.Context(), in, s, verifyOnly)
+	if err != nil || got.Status != "verified" || len(s.writes) != 0 {
+		t.Fatal(got, err)
+	}
+}
+
+func TestMissingResolvedHistory(t *testing.T) {
+	s, in := setup(t, appendPublic)
+	s.bindingsFixture[releases] = s.bindingsFixture[releases][:5]
+	if _, err := publish(t.Context(), in, s, appendPublic); err == nil || !strings.Contains(err.Error(), "inventory disagree") || len(s.writes) != 0 {
+		t.Fatal(err, s.writes)
+	}
+}
+
+type changingHistory struct {
+	*rehearsal
+	reads int
+}
+
+func (s *changingHistory) catalog(ctx context.Context, pkg string) (inventory, error) {
+	inv, err := s.rehearsal.catalog(ctx, pkg)
+	if pkg == releases {
+		s.reads++
+		if s.reads > 1 {
+			inv.rows = inv.rows[1:]
+		}
+	}
+	return inv, err
+}
+func TestHistoryChangesBeforeFirstWrite(t *testing.T) {
+	s, in := setup(t, appendPublic)
+	_, err := publish(t.Context(), in, &changingHistory{rehearsal: s}, appendPublic)
+	if err == nil || !strings.Contains(err.Error(), "prior release incomplete") || len(s.writes) != 0 {
+		t.Fatal(err, s.writes)
+	}
+}
+
+func TestChangedProofBeforeStaging(t *testing.T) {
+	s, in := setup(t, stage)
+	in.manifest = fmt.Sprintf("sha256:%x", sha256.Sum256([]byte("another envelope")))
+	if _, err := publish(t.Context(), in, s, stage); err == nil || !strings.Contains(err.Error(), "changed proof manifest") || len(s.writes) != 0 {
+		t.Fatal(err, s.writes)
+	}
+}

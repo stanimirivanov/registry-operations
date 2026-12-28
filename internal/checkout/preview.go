@@ -114,7 +114,7 @@ func preview(path string, bundle []byte, installer, proof string) (Preview, erro
 		return p, err
 	}
 	roots := map[string]string{"installer": installer}
-	var argo []Descriptor
+	var argoMembers []Descriptor
 	seen := map[string]bool{}
 	for _, role := range []string{"enrollment", "workload"} {
 		value, ok := strings.CutPrefix(refs[role], Package+"/argo@")
@@ -128,7 +128,7 @@ func preview(path string, bundle []byte, installer, proof string) (Preview, erro
 		roots[role] = value
 		for _, d := range items {
 			if !seen[d.Digest] {
-				argo = append(argo, d)
+				argoMembers = append(argoMembers, d)
 				seen[d.Digest] = true
 			}
 		}
@@ -141,5 +141,5 @@ func preview(path string, bundle []byte, installer, proof string) (Preview, erro
 	}
 	d := descriptor(manifestType, append(wire, '\n'))
 	roots["provenance"] = d.Digest
-	return Preview{roots, map[string][]Descriptor{Package + "/argo": argo, Package + "/releases": append(release, empty, layer, d)}, m}, nil
+	return Preview{roots, map[string][]Descriptor{Package + "/argo": argoMembers, Package + "/releases": append(release, empty, layer, d)}, m}, nil
 }
