@@ -29,26 +29,38 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - name: Install locked promotion package
-        working-directory: projects/perfeng
-        run: |
-          python3 -m venv "$RUNNER_TEMP/uv-tools"
-          "$RUNNER_TEMP/uv-tools/bin/pip" install uv==0.13.7
-          "$RUNNER_TEMP/uv-tools/bin/uv" sync --locked --no-editable
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417
+        with:
+          go-version: "1.27.3"
+          cache: false
       - uses: ./.github/actions/install-oras
-      - name: Rehearse digest selection, proof binding, interrupted copies and tag conflicts
-        working-directory: projects/perfeng
+      - name: Verify the Go module and installed CLI
         env:
+          GOWORK: "off"
+          GOPROXY: "off"
+          GOTOOLCHAIN: local
           PERFENG_TEST_REGISTRY_PORT: ${{ job.services.registry.ports['5000'] }}
         run: |
-          .venv/bin/ruff check src tests
-          .venv/bin/ruff format --check src tests
-          .venv/bin/python -I -m perfeng_promotion --help
-          .venv/bin/pytest -q
+          set -eu
+          test "$(go env GOVERSION)" = go1.27.3
+          test -z "$(gofmt -l cmd internal)"
+          go mod tidy -diff
+          go mod verify
+          go vet ./...
+          go test -count=1 ./...
+          go test -race -count=1 ./...
+          go build -trimpath -o "$RUNNER_TEMP/promotion" ./cmd/perfeng-promotion
+          go build -a -trimpath -o "$RUNNER_TEMP/rebuild" ./cmd/perfeng-promotion
+          cmp "$RUNNER_TEMP/promotion" "$RUNNER_TEMP/rebuild"
+          cd "$RUNNER_TEMP"
+          ./promotion --help
+          # Keep verification closed until all migration cases qualify.
+          echo "Issue 40 migration evidence incomplete" >&2
+          exit 1
 
   promote:
     needs: verify
-    if: github.event_name == 'workflow_dispatch' && github.repository == 'stanimirivanov/registry-operations' && github.ref == 'refs/heads/main' && github.ref_protected
+    if: false && github.event_name == 'workflow_dispatch' && github.repository == 'stanimirivanov/registry-operations' && github.ref == 'refs/heads/main' && github.ref_protected
     concurrency:
       group: perfeng-retained-promotion
       cancel-in-progress: false

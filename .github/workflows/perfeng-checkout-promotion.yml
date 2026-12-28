@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   promote:
-    if: github.repository == 'stanimirivanov/registry-operations' && github.ref == 'refs/heads/main' && github.ref_protected && github.actor_id == '9111727' && github.actor == github.triggering_actor && github.run_attempt == 1
+    if: false && github.repository == 'stanimirivanov/registry-operations' && github.ref == 'refs/heads/main' && github.ref_protected && github.actor_id == '9111727' && github.actor == github.triggering_actor && github.run_attempt == 1
     environment: perfeng-public-promotion
     runs-on: ubuntu-24.04
     timeout-minutes: 30

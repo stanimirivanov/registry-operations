@@ -1,0 +1,73 @@
+package checkout
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestPreviewInventory(t *testing.T) {
+	for _, damage := range []string{"", "installer config", "enrollment layer", "workload layer"} {
+		t.Run("checkout "+damage, func(t *testing.T) {
+			layout := t.TempDir()
+			dir := filepath.Join(layout, "blobs", "sha256")
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			put := func(media, raw string) Descriptor {
+				digest := fmt.Sprintf("%x", sha256.Sum256([]byte(raw)))
+				if err := os.WriteFile(filepath.Join(dir, digest), []byte(raw), 0600); err != nil {
+					t.Fatal(err)
+				}
+				return Descriptor{media, "sha256:" + digest, len(raw)}
+			}
+			root := func(config, layer Descriptor) Descriptor {
+				c, _ := json.Marshal(config)
+				l, _ := json.Marshal(layer)
+				return put(manifestType, fmt.Sprintf(`{"schemaVersion":2,"config":%s,"layers":[%s]}`, c, l))
+			}
+			cfg := put("application/vnd.oci.empty.v1+json", "{}")
+			en := put("text/plain", "enrollment")
+			work := put("text/plain", "workload")
+			er, wr := root(cfg, en), root(cfg, work)
+			installCfg := put("application/json", fmt.Sprintf(`{"enrollment":"%s/argo@%s","workload":"%s/argo@%s"}`, Package, er.Digest, Package, wr.Digest))
+			installer := root(installCfg, put("text/plain", "installer"))
+			extra := put("text/plain", "outside disclosure")
+			if damage != "" {
+				d := map[string]Descriptor{"installer config": installCfg, "enrollment layer": en, "workload layer": work}[damage]
+				p := filepath.Join(dir, d.Digest[7:])
+				var err error
+				if damage == "enrollment layer" {
+					err = os.Remove(p)
+				} else {
+					err = os.WriteFile(p, []byte(strings.Repeat("x", d.Size)), 0600)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			proof := []byte("synthetic recovered bundle")
+			p, err := preview(layout, proof, installer.Digest, fmt.Sprintf("sha256:%x", sha256.Sum256(proof)))
+			if damage != "" {
+				if err == nil {
+					t.Fatal("accepted damaged checkout")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(p.Packages[Package+"/argo"]) != 5 || len(p.Packages[Package+"/releases"]) != 6 || p.Roots["workload"] != wr.Digest || p.Roots["enrollment"] != er.Digest || p.Roots["installer"] != installer.Digest {
+				t.Fatal("wrong inventory")
+			}
+			wire, _ := json.Marshal(p)
+			if strings.Contains(string(wire), extra.Digest) || strings.Contains(string(wire), string(proof)) {
+				t.Fatal("unreviewed disclosure")
+			}
+		})
+	}
+}

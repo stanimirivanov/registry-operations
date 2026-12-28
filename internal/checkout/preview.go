@@ -1,0 +1,145 @@
+package checkout
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+const (
+	Installer    = "sha256:ebf9d514baea58e4ff5f0d28ca627d3bedebc07a06bf9a751f78e6912ac4a518"
+	Proof        = "sha256:a07a17887b223f55ee3ba72cb8164bccaa64ed56c4338c19d3462843cee3d91e"
+	Package      = "ghcr.io/stanimirivanov/perfeng-deploy"
+	manifestType = "application/vnd.oci.image.manifest.v1+json"
+	bundleType   = "application/vnd.dev.sigstore.bundle.v0.3+json"
+)
+
+type Descriptor struct {
+	MediaType string `json:"mediaType"`
+	Digest    string `json:"digest"`
+	Size      int    `json:"size"`
+}
+type Manifest struct {
+	Schema       int          `json:"schemaVersion"`
+	MediaType    string       `json:"mediaType"`
+	ArtifactType string       `json:"artifactType,omitempty"`
+	Config       Descriptor   `json:"config"`
+	Layers       []Descriptor `json:"layers"`
+	Subject      *Descriptor  `json:"subject,omitempty"`
+}
+type Preview struct {
+	Roots         map[string]string       `json:"roots"`
+	Packages      map[string][]Descriptor `json:"packages"`
+	ProofManifest Manifest                `json:"proofManifest"`
+}
+
+func descriptor(media string, b []byte) Descriptor {
+	return Descriptor{media, fmt.Sprintf("sha256:%x", sha256.Sum256(b)), len(b)}
+}
+func members(root *os.Root, selected string) ([]Descriptor, []byte, error) {
+	read := func(value string) ([]byte, error) {
+		if !digestPattern.MatchString(value) {
+			return nil, errors.New("invalid digest")
+		}
+		f, err := root.Open(filepath.Join("blobs", "sha256", value[7:]))
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		b, err := io.ReadAll(io.LimitReader(f, (4<<20)+1))
+		if len(b) > 4<<20 {
+			return nil, errors.New("exceeds synthetic fixture budget")
+		}
+		if err != nil {
+			return nil, err
+		}
+		if descriptor("", b).Digest != value {
+			return nil, errors.New("digest mismatch")
+		}
+		return b, nil
+	}
+	b, err := read(selected)
+	if err != nil {
+		return nil, nil, err
+	}
+	var m Manifest
+	if err = json.Unmarshal(b, &m); err != nil {
+		return nil, nil, err
+	}
+	if len(m.Layers) != 1 {
+		return nil, nil, errors.New("expected one layer")
+	}
+	list := []Descriptor{descriptor(manifestType, b), m.Config}
+	list = append(list, m.Layers...)
+	var config []byte
+	for i, d := range list[1:] {
+		b, err = read(d.Digest)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(b) != d.Size {
+			return nil, nil, errors.New("size mismatch")
+		}
+		if i == 0 {
+			config = b
+		}
+	}
+	return list, config, nil
+}
+func PreviewCheckout(path string, bundle []byte) (Preview, error) {
+	return preview(path, bundle, Installer, Proof)
+}
+func preview(path string, bundle []byte, installer, proof string) (Preview, error) {
+	var p Preview
+	layer := descriptor(bundleType, bundle)
+	if layer.Digest != proof {
+		return p, errors.New("proof bundle differs from the Operations receipt")
+	}
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return p, err
+	}
+	defer root.Close()
+	release, c, err := members(root, installer)
+	if err != nil {
+		return p, err
+	}
+	var refs map[string]string
+	if err = json.Unmarshal(c, &refs); err != nil {
+		return p, err
+	}
+	roots := map[string]string{"installer": installer}
+	var argo []Descriptor
+	seen := map[string]bool{}
+	for _, role := range []string{"enrollment", "workload"} {
+		value, ok := strings.CutPrefix(refs[role], Package+"/argo@")
+		if !ok {
+			return p, errors.New("unexpected checkout Argo package")
+		}
+		items, _, err := members(root, value)
+		if err != nil {
+			return p, err
+		}
+		roots[role] = value
+		for _, d := range items {
+			if !seen[d.Digest] {
+				argo = append(argo, d)
+				seen[d.Digest] = true
+			}
+		}
+	}
+	empty := descriptor("application/vnd.oci.empty.v1+json", []byte("{}"))
+	m := Manifest{2, manifestType, bundleType, empty, []Descriptor{layer}, &release[0]}
+	wire, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return p, err
+	}
+	d := descriptor(manifestType, append(wire, '\n'))
+	roots["provenance"] = d.Digest
+	return Preview{roots, map[string][]Descriptor{Package + "/argo": argo, Package + "/releases": append(release, empty, layer, d)}, m}, nil
+}
