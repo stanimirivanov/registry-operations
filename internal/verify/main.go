@@ -18,10 +18,11 @@ import (
 const module = "github.com/stanimirivanov/registry-operations/"
 
 var required = map[string][]string{
-	"internal/ociread": {"TestReadBudget", "TestBoundedCommand"},
+	"internal/strictjson": {"TestDocumentEncoding"},
+	"internal/ociread":    {"TestReadBudget", "TestBoundedCommand"},
 	"internal/retained": {
 		"TestCompletedRead", "TestDeadlineAndReaping/false", "TestDeadlineAndReaping/true",
-		"TestRetainedLayouts/oversize", "TestRetainedLayouts/repeat", "TestUnreviewedSelection",
+		"TestRetainedLayouts/oversize", "TestRetainedLayouts/repeat", "TestUnreviewedSelection", "TestRetainedLayouts/invalid-utf8",
 		"TestRetainedLayouts/subject", "TestRetainedLayouts/materials", "TestRetainedLayouts/signer",
 		"TestRetainedLayouts/dsse/envelope", "TestRetainedLayouts/dsse/payload", "TestRetainedLayouts/dsse/type",
 		"TestRetainedLayouts/missing-layer", "TestRetainedLayouts/interruption-conflict",

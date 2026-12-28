@@ -6,10 +6,14 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"unicode/utf8"
 )
 
 // Decode rejects ambiguous documents before decoding them into a typed record.
 func Decode(data []byte, out any) error {
+	if !utf8.Valid(data) {
+		return errors.New("invalid UTF-8 in JSON document")
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	if err := checkValue(dec); err != nil {

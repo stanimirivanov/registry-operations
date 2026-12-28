@@ -19,11 +19,12 @@ type writeAttempt struct{ pkg, tag string }
 
 type rehearsal struct {
 	layoutStore
-	rows            map[string][]Version
-	bindingsFixture map[string][]Version
-	ids, visibility map[string]string
-	writes          []writeAttempt
-	lose            bool
+	rows             map[string][]Version
+	bindingsFixture  map[string][]Version
+	expectedBindings map[string]map[string]string
+	ids, visibility  map[string]string
+	writes           []writeAttempt
+	lose             bool
 }
 
 func (s *rehearsal) catalog(ctx context.Context, pkg string) (inventory, error) {
@@ -105,6 +106,13 @@ func setup(t *testing.T, mode operation) (*rehearsal, selection) {
 	write(filepath.Join(source, "index.json"), index)
 	proof := []byte("synthetic recovered bundle")
 	_, _, expected := producerProof(installer, empty, proof)
+	// These values come from fixture construction and the independent producer
+	// encoding, before any publisher code runs.
+	prefix := "sha256-" + strings.TrimPrefix(installer.Digest, "sha256:") + "-"
+	s.expectedBindings = map[string]map[string]string{
+		"argo":     {prefix + "enrollment": en.Digest, prefix + "workload": work.Digest},
+		"releases": {prefix + "installer": installer.Digest, prefix + "provenance": expected.Digest},
+	}
 	return s, selection{source, proof, installer.Digest, fmt.Sprintf("sha256:%x", sha256.Sum256(proof)), expected.Digest, map[string]string{argo: s.ids[argo], releases: s.ids[releases]}}
 }
 func TestMissingHistoryStopsAllWrites(t *testing.T) {
@@ -152,6 +160,7 @@ func TestAppendRecovery(t *testing.T) {
 	if err != nil || len(got.Copied) != 4 {
 		t.Fatalf("append: %+v %v", got, err)
 	}
+	checkAppendBindings(t, s)
 	for pkg, prior := range historical(t) {
 		index, err := s.index(pkg)
 		if err != nil || len(index) != 2 {
@@ -176,6 +185,7 @@ func TestAppendRecovery(t *testing.T) {
 	if err != nil || len(got.Copied) != 0 || len(s.writes) != beforeRetry {
 		t.Fatalf("retry: %+v %v", got, err)
 	}
+	checkAppendBindings(t, s)
 }
 
 func TestLostAcknowledgement(t *testing.T) {
@@ -434,5 +444,18 @@ func TestHistoricalAttemptRecorded(t *testing.T) {
 			t.Fatal("canceled push changed layout", err)
 		}
 		s.writes = nil
+	}
+}
+
+func checkAppendBindings(t *testing.T, s *rehearsal) {
+	t.Helper()
+	for pkg, bindings := range s.expectedBindings {
+		for tag, want := range bindings {
+			ref := filepath.Join(s.dir, pkg) + ":" + tag
+			raw, err := exec.CommandContext(t.Context(), "oras", "resolve", "--oci-layout", ref).Output()
+			if err != nil || strings.TrimSpace(string(raw)) != want {
+				t.Fatalf("wrong append binding %s:%s: got %q want %s (%v)", pkg, tag, raw, want, err)
+			}
+		}
 	}
 }

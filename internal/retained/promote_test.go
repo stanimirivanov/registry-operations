@@ -16,10 +16,55 @@ import (
 	"testing"
 )
 
+// The selection test puts this binary on PATH as an ORAS invocation witness.
+func TestMain(m *testing.M) {
+	if filepath.Base(os.Args[0]) == "oras" {
+		if err := os.WriteFile(os.Getenv("RO40_ORAS_MARKER"), []byte("called"), 0600); err != nil {
+			os.Exit(2)
+		}
+		os.Exit(1)
+	}
+	os.Exit(m.Run())
+}
+
 func TestUnreviewedSelection(t *testing.T) {
-	_, err := Promote(t.Context(), Layouts{}, "sha256:"+strings.Repeat("2", 64), "", Receipt{}, nil)
-	if err == nil || !strings.Contains(err.Error(), "reviewed synthetic") {
+	raw, err := os.ReadFile("../../projects/perfeng/src/perfeng_promotion/fixture.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var receipt Receipt
+	if err = json.Unmarshal(raw, &receipt); err != nil || len(receipt.Statement) == 0 || !address.MatchString(receipt.Descriptor) {
+		t.Fatal("missing reviewed fixture", err)
+	}
+	selected := "sha256:" + strings.Repeat("2", 64)
+	proof := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte("synthetic proof manifest")))
+	if selected == receipt.Descriptor {
+		t.Fatal("fixture must differ from selected digest")
+	}
+	dir := t.TempDir()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Symlink(exe, filepath.Join(dir, "oras")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	marker := filepath.Join(dir, "called")
+	t.Setenv("RO40_ORAS_MARKER", marker)
+	_, err = Promote(t.Context(), Layouts{}, selected, proof, receipt, func([]byte, []byte) error { t.Fatal("unexpected verifier"); return nil })
+	if _, statErr := os.Stat(marker); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatal("ORAS invoked before selection refusal", statErr)
+	}
+	if err == nil || err.Error() != "select the reviewed synthetic descriptor" {
 		t.Fatalf("expected early selection refusal: %v", err)
+	}
+	// Establish that an invocation really is observable in this environment.
+	if err := exec.CommandContext(t.Context(), "oras", "version").Run(); err == nil {
+		t.Fatal("unexpected witness success")
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("ORAS witness unavailable", err)
 	}
 }
 
@@ -35,7 +80,7 @@ func TestRetainedLayouts(t *testing.T) {
 	}
 }
 func retainedCases(t *testing.T, layout string) {
-	for _, mode := range []string{"repeat", "dsse", "subject", "materials", "signer", "missing-layer", "interruption-conflict", "oversize"} {
+	for _, mode := range []string{"repeat", "invalid-utf8", "dsse", "subject", "materials", "signer", "missing-layer", "interruption-conflict", "oversize"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
 			s := Layouts{t.TempDir(), t.TempDir()}
@@ -137,6 +182,26 @@ func retainedCases(t *testing.T, layout string) {
 				return strings.Fields(string(b))
 			}
 			switch mode {
+			case "invalid-utf8":
+				// Keep the signed payload valid. A lossy decoder could silently
+				// replace this byte in an otherwise unrelated string.
+				badBundle := bytes.Replace(bundle, []byte(`"test"`), []byte{'"', 0xff, '"'}, 1)
+				if bytes.Equal(bundle, badBundle) {
+					t.Fatal("missing fixture checkpoint")
+				}
+				badLayer := put("releases", bundleType, badBundle)
+				badProof := value(manifest("releases", object{"artifactType": bundleType, "subject": installer, "config": empty("releases"), "layers": []object{badLayer}}))
+				_, err := promote(ctx, s, selected, badProof, r, func([]byte, []byte) error { t.Fatal("malformed UTF-8 reached verifier"); return nil }, func(context.Context, string, string, string, string) error {
+					t.Fatal("malformed UTF-8 reached copy")
+					return nil
+				})
+				if err == nil || !strings.Contains(err.Error(), "UTF-8") || len(tags("argo"))+len(tags("releases")) != 0 {
+					t.Fatal("expected UTF-8 refusal before writes", err)
+				}
+				got, err := run(copyRoot)
+				if err != nil || !reflect.DeepEqual(got, refs) {
+					t.Fatalf("restored canonical proof: %v", err)
+				}
 			case "dsse":
 				encoded := base64.StdEncoding.EncodeToString(stmt)
 				canonical := fmt.Sprintf(`{"payload":%q,"payloadType":"application/vnd.in-toto+json"}`, encoded)
