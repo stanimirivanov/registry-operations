@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/stanimirivanov/registry-operations/internal/strictjson"
 )
 
 const (
@@ -68,7 +70,7 @@ func members(root *os.Root, selected string) ([]Descriptor, []byte, error) {
 		return nil, nil, err
 	}
 	var m Manifest
-	if err = json.Unmarshal(b, &m); err != nil {
+	if err = strictjson.Decode(b, &m); err != nil {
 		return nil, nil, err
 	}
 	if len(m.Layers) != 1 {
@@ -109,15 +111,19 @@ func preview(path string, bundle []byte, installer, proof string) (Preview, erro
 	if err != nil {
 		return p, err
 	}
-	var refs map[string]string
-	if err = json.Unmarshal(c, &refs); err != nil {
+	var refs map[string]json.RawMessage
+	if err = strictjson.Decode(c, &refs); err != nil {
 		return p, err
 	}
 	roots := map[string]string{"installer": installer}
 	var argoMembers []Descriptor
 	seen := map[string]bool{}
 	for _, role := range []string{"enrollment", "workload"} {
-		value, ok := strings.CutPrefix(refs[role], Package+"/argo@")
+		var ref string
+		if err := strictjson.Decode(refs[role], &ref); err != nil {
+			return p, err
+		}
+		value, ok := strings.CutPrefix(ref, Package+"/argo@")
 		if !ok {
 			return p, errors.New("unexpected checkout Argo package")
 		}

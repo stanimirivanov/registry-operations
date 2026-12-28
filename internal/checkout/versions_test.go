@@ -3,6 +3,7 @@ package checkout
 import (
 	"crypto/sha256"
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -23,7 +24,17 @@ func TestVersions(t *testing.T) {
 		{"approved untagged", Version{approved, []string{}}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := ValidateVersions([]Version{tc.row}, allowed); (err == nil) != tc.valid {
+			err := ValidateVersions([]Version{tc.row}, allowed)
+			if err != nil {
+				want := "unexpected version"
+				if tc.name == "U26" {
+					want = "unexpected tag"
+				}
+				if !strings.Contains(err.Error(), want) {
+					t.Fatal(err)
+				}
+			}
+			if (err == nil) != tc.valid {
 				t.Fatalf("unexpected validation result: %v", err)
 			}
 		})

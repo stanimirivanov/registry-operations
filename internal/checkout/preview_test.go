@@ -14,7 +14,11 @@ import (
 
 func TestPreviewInventory(t *testing.T) {
 	for _, damage := range []string{"", "installer config", "enrollment layer", "workload layer"} {
-		t.Run("checkout "+damage, func(t *testing.T) {
+		name := "checkout " + damage
+		if damage == "" {
+			name = "valid"
+		}
+		t.Run(name, func(t *testing.T) {
 			layout := t.TempDir()
 			dir := filepath.Join(layout, "blobs", "sha256")
 			if err := os.MkdirAll(dir, 0700); err != nil {
@@ -38,7 +42,7 @@ func TestPreviewInventory(t *testing.T) {
 			er, wr := root(cfg, en), root(cfg, work)
 			installCfg := put("application/json", fmt.Sprintf(`{"enrollment":"%s/argo@%s","workload":"%s/argo@%s"}`, Package, er.Digest, Package, wr.Digest))
 			installer := root(installCfg, put("text/plain", "installer"))
-			extra := put("text/plain", "outside disclosure")
+			extra := root(cfg, put("text/plain", "outside disclosure"))
 			if damage != "" {
 				d := map[string]Descriptor{"installer config": installCfg, "enrollment layer": en, "workload layer": work}[damage]
 				p := filepath.Join(dir, d.Digest[7:])
@@ -87,7 +91,7 @@ func checkProducerInventory(t *testing.T, p Preview, installer, config, enrollme
 		t.Fatal("producer manifest mismatch")
 	}
 	want := map[string][]Descriptor{Package + "/argo": {shared, enrollment, workload, en, work}, Package + "/releases": {installer, config, layer, shared, bundle, ref}}
-	if len(p.Packages) != len(want) {
+	if len(p.Roots) != 4 || len(p.Packages) != len(want) {
 		t.Fatal("unexpected package")
 	}
 	for pkg, items := range want {

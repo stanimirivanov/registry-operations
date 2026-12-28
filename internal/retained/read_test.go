@@ -19,6 +19,9 @@ func TestReaderChild(t *testing.T) {
 		os.Exit(3)
 	}
 	fmt.Print("x")
+	if os.Getenv("RO40_COMPLETE") == "yes" {
+		os.Exit(0)
+	}
 	if os.Getenv("RO40_CLOSE") == "true" {
 		os.Stdout.Close()
 	}
@@ -50,5 +53,17 @@ func TestDeadlineAndReaping(t *testing.T) {
 				t.Fatalf("child not reaped: %v", err)
 			}
 		})
+	}
+}
+
+func TestCompletedRead(t *testing.T) {
+	t.Setenv("RO40_CHILD", "yes")
+	t.Setenv("RO40_COMPLETE", "yes")
+	t.Setenv("RO40_PID", t.TempDir()+"/pid")
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	raw, err := readCommand(ctx, 1, os.Args[0], "-test.run=^TestReaderChild$")
+	if err != nil || string(raw) != "x" {
+		t.Fatal("failed complete response", err)
 	}
 }

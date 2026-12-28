@@ -3,15 +3,40 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/stanimirivanov/registry-operations/internal/checkout"
 	"io"
 	"os"
+	"regexp"
+
+	"github.com/stanimirivanov/registry-operations/internal/checkout"
 )
+
+var packageID = regexp.MustCompile(`^[1-9][0-9]*$`)
 
 func run(args []string, in io.Reader, out, diagnostics io.Writer) int {
 	if len(args) == 1 && args[0] == "--help" {
 		fmt.Fprintln(out, "perfeng-promotion --preview-checkout LAYOUT")
 		return 0
+	}
+	if len(args) >= 2 && args[0] == "--promote-checkout" {
+		seen := map[string]bool{}
+		for i := 2; i < len(args); i += 2 {
+			flag := args[i]
+			if flag != "--argo-id" && flag != "--releases-id" || seen[flag] {
+				fmt.Fprintln(diagnostics, "expected both reviewed package IDs")
+				return 2
+			}
+			if i+1 >= len(args) || !packageID.MatchString(args[i+1]) {
+				fmt.Fprintln(diagnostics, flag, "requires a positive numeric package ID")
+				return 2
+			}
+			seen[flag] = true
+		}
+		if len(seen) != 2 {
+			fmt.Fprintln(diagnostics, "expected both reviewed package IDs")
+			return 2
+		}
+		fmt.Fprintln(diagnostics, "promotion frozen")
+		return 1
 	}
 	if len(args) < 2 || args[0] != "--preview-checkout" {
 		fmt.Fprintln(diagnostics, "expected --preview-checkout LAYOUT")

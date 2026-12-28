@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -166,7 +167,31 @@ func TestAppendRecovery(t *testing.T) {
 }
 
 func TestLostAcknowledgement(t *testing.T) {
-	s, in := setup(t, stage)
+	t.Run("synthetic", func(t *testing.T) { s, in := setup(t, stage); checkLostAcknowledgement(t, s, in) })
+	layout, hasLayout := os.LookupEnv("PERFENG_PUBLIC_LAYOUT")
+	proof, hasProof := os.LookupEnv("PERFENG_PUBLIC_PROOF")
+	if !hasLayout && !hasProof {
+		t.Log("optional public producer inputs absent")
+		return
+	}
+	if !hasLayout || !hasProof {
+		t.Fatal("public producer control requires layout and proof together")
+	}
+	t.Run("producer", func(t *testing.T) {
+		s, in := setup(t, stage)
+		in.layout = layout
+		in.installer = Installer
+		in.proof = Proof
+		in.manifest = "sha256:63ae47b3bbace37a8214085bb4121cea013d6cde1bb8d63e3669f7634d29f759"
+		b, err := os.ReadFile(proof)
+		if err != nil {
+			t.Fatal("cannot read supplied producer fixture")
+		}
+		in.bundle = b
+		checkLostAcknowledgement(t, s, in)
+	})
+}
+func checkLostAcknowledgement(t *testing.T, s *rehearsal, in selection) {
 	s.lose = true
 	_, err := publish(t.Context(), in, s, stage)
 	if err == nil || !strings.Contains(err.Error(), "lost acknowledgement") || len(s.writes) != 6 || slices.Contains(s.writes, releases) {
@@ -223,6 +248,9 @@ func TestStagingPreflight(t *testing.T) {
 					}
 					s.visibility[pkg] = "public"
 				}
+				if state == "absent" || state == "public" || state == "complete-public" {
+					reason = pkg + ": " + reason
+				}
 				_, err := publish(t.Context(), in, s, stage)
 				if err == nil || !strings.Contains(err.Error(), reason) || len(s.writes) != 0 {
 					t.Fatalf("expected %q before first write, got %v %v", reason, err, s.writes)
@@ -233,39 +261,48 @@ func TestStagingPreflight(t *testing.T) {
 }
 func TestVerifyAndCorruption(t *testing.T) {
 	s, in := setup(t, stage)
-	if _, err := publish(t.Context(), in, s, verifyOnly); err == nil || !strings.Contains(err.Error(), "verification-only") || len(s.writes) != 0 {
-		t.Fatal("incomplete verification", err)
-	}
+	t.Run("U23", func(t *testing.T) {
+		if _, err := publish(t.Context(), in, s, verifyOnly); err == nil || !strings.Contains(err.Error(), "verification-only") || len(s.writes) != 0 {
+			t.Fatal("incomplete verification", err)
+		}
+	})
 	if _, err := publish(t.Context(), in, s, stage); err != nil {
 		t.Fatal(err)
 	}
 	s.writes = nil
-	s.visibility[argo] = "public"
-	got, err := publish(t.Context(), in, s, verifyOnly)
-	if err != nil || got.Status != "verified" || len(got.Copied) != 0 || got.Packages[argo] != 5 || got.Packages[releases] != 6 || len(s.writes) != 0 {
-		t.Fatal("verification during visibility change", got, err)
-	}
-	s.visibility[argo] = "private"
-	path := filepath.Join(s.path(argo), "blobs", "sha256", fmt.Sprintf("%x", sha256.Sum256([]byte("workload"))))
-	if err := os.Chmod(path, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("xxxxxxxx"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := publish(t.Context(), in, s, stage); err == nil || !strings.Contains(err.Error(), "wrong destination bytes") || len(s.writes) != 0 {
-		t.Fatal("corrupt resume", err)
-	}
+	t.Run("U24", func(t *testing.T) {
+		s.visibility[argo] = "public"
+		got, err := publish(t.Context(), in, s, verifyOnly)
+		wire, encodeErr := json.Marshal(got)
+		if err != nil || encodeErr != nil || string(wire) != `{"status":"verified","copied":[],"packages":{"ghcr.io/stanimirivanov/perfeng-deploy/argo":5,"ghcr.io/stanimirivanov/perfeng-deploy/releases":6}}` || len(s.writes) != 0 {
+			t.Fatal("verification during visibility change", got, err)
+		}
+	})
+	t.Run("U25", func(t *testing.T) {
+		s.visibility[argo] = "private"
+		path := filepath.Join(s.path(argo), "blobs", "sha256", fmt.Sprintf("%x", sha256.Sum256([]byte("workload"))))
+		if err := os.Chmod(path, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("xxxxxxxx"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := publish(t.Context(), in, s, stage); err == nil || !strings.Contains(err.Error(), "wrong destination bytes") || len(s.writes) != 0 {
+			t.Fatal("corrupt resume", err)
+		}
+	})
 }
 
 func TestMarkerRetirement(t *testing.T) {
 	const pinned = "sha256:06abeb3de53f2649fb3a7a5ceee742e93ddc337598a3b84cf7304c4beee5309b"
 	s, in := setup(t, stage)
-	for _, tags := range [][]string{{}, {"other"}, {"provisioning-marker", "extra"}} {
-		s.rows = map[string][]Version{releases: {{pinned, tags}}}
-		if _, err := publish(t.Context(), in, s, stage); err == nil || !strings.Contains(err.Error(), "tag") || len(s.writes) != 0 {
-			t.Fatalf("marker tags %v: %v", tags, err)
-		}
+	for i, tags := range [][]string{{}, {"other"}, {"provisioning-marker", "extra"}} {
+		t.Run(fmt.Sprintf("U%d", 28+i), func(t *testing.T) {
+			s.rows = map[string][]Version{releases: {{pinned, tags}}}
+			if _, err := publish(t.Context(), in, s, stage); err == nil || !strings.Contains(err.Error(), "tag") || len(s.writes) != 0 {
+				t.Fatalf("marker tags %v: %v", tags, err)
+			}
+		})
 	}
 	s.rows = nil
 	if err := os.WriteFile(filepath.Join(s.dir, "marker.txt"), []byte("Operations disposable GHCR provisioning probe for issue 68.\n"), 0600); err != nil {
@@ -287,6 +324,12 @@ func TestMarkerRetirement(t *testing.T) {
 		t.Fatal(got, err)
 	}
 	s.writes = nil
+	want := got
+	want.Copied = []string{}
+	first, err := publish(t.Context(), in, s, stage)
+	if err != nil || !reflect.DeepEqual(first, want) {
+		t.Fatalf("marker retry changed receipt: %+v %v", first, err)
+	}
 	for i, pkg := range []string{argo, releases} {
 		retry, err := publish(t.Context(), in, s, stage)
 		if err != nil || retry.Status != "retire-marker" || len(retry.Copied) != 0 || len(retry.Retire) != 2-i {

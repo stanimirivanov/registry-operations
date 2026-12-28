@@ -24,6 +24,17 @@ func TestUnreviewedSelection(t *testing.T) {
 }
 
 func TestRetainedLayouts(t *testing.T) {
+	retainedCases(t, "")
+	if layout, ok := os.LookupEnv("PERFENG_QUALIFICATION_LAYOUT"); ok {
+		if layout == "" {
+			t.Fatal("empty producer layout")
+		}
+		t.Run("producer", func(t *testing.T) { retainedCases(t, layout) })
+	} else {
+		t.Log("optional private producer layout absent")
+	}
+}
+func retainedCases(t *testing.T, layout string) {
 	for _, mode := range []string{"repeat", "subject", "materials", "signer", "missing-layer", "interruption-conflict", "oversize"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
@@ -76,6 +87,17 @@ func TestRetainedLayouts(t *testing.T) {
 			installer := manifest("releases", object{"config": put("releases", "application/json", wire(refs)), "layers": []object{put("releases", "text/plain", []byte("installer"))}})
 			selected := value(installer)
 			stmt := wire(object{"subject": []object{{"name": retainedPackage + "/releases", "digest": object{"sha256": selected[7:]}}}})
+			if layout != "" {
+				receipt := importProducer(t, layout, s, refs)
+				selected = receipt.Descriptor
+				stmt = receipt.Statement
+				raw, err := os.ReadFile(filepath.Join(layout, "descriptor.json"))
+				if err != nil || digest(raw) != selected {
+					t.Fatal("producer descriptor differs from receipt")
+				}
+				installer = object{"mediaType": manifestType, "digest": selected, "size": len(raw)}
+				indices["releases"] = append(indices["releases"], installer)
+			}
 			payload := stmt
 			if mode == "materials" {
 				payload = []byte(`{"wrong":"materials"}`)
@@ -189,4 +211,40 @@ func TestAmbiguousStatementRefused(t *testing.T) {
 	if equalJSON([]byte(`{"subject":"other","subject":"approved"}`), []byte(`{"subject":"approved"}`)) {
 		t.Fatal("duplicate key concealed an unreviewed subject")
 	}
+}
+
+// importProducer uses only the supplied local layout and the reviewed receipt.
+func importProducer(t *testing.T, layout string, s Layouts, refs map[string]string) Receipt {
+	t.Helper()
+	var r Receipt
+	raw, err := os.ReadFile("../../projects/perfeng/src/perfeng_promotion/fixture.json")
+	if err != nil || json.Unmarshal(raw, &r) != nil || !address.MatchString(r.Descriptor) {
+		t.Fatal("invalid reviewed receipt")
+	}
+	if err := copyRoot(t.Context(), layout, s.path(false, "releases"), r.Descriptor, "source-installer"); err != nil {
+		t.Fatal(err)
+	}
+	_, config, err := member(t.Context(), s.path(false, "releases"), r.Descriptor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var selected map[string]json.RawMessage
+	if err = json.Unmarshal(config, &selected); err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range []string{"enrollment", "workload"} {
+		var ref string
+		if err = json.Unmarshal(selected[role], &ref); err != nil {
+			t.Fatal(err)
+		}
+		value, ok := strings.CutPrefix(ref, retainedPackage+"/argo@")
+		if !ok || !address.MatchString(value) {
+			t.Fatal("invalid producer reference")
+		}
+		if err = copyRoot(t.Context(), layout, s.path(false, "argo"), value, "source-"+role); err != nil {
+			t.Fatal(err)
+		}
+		refs[role] = ref
+	}
+	return r
 }

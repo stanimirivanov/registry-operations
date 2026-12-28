@@ -19,6 +19,9 @@ func historical(t *testing.T) map[string][]Version {
 		pkg := Package + "/" + fields[0]
 		rows[pkg] = append(rows[pkg], Version{fields[2], []string{fields[1]}})
 	}
+	if len(rows) != 2 || len(rows[argo]) != 6 || len(rows[releases]) != 6 {
+		t.Fatal("expected six prior bindings in each package")
+	}
 	return rows
 }
 func TestHistory(t *testing.T) {

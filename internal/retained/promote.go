@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/stanimirivanov/registry-operations/internal/checkout"
+	"github.com/stanimirivanov/registry-operations/internal/strictjson"
 )
 
 const retainedPackage = "ghcr.io/stanimirivanov/registry-qualification-a-retained"
@@ -39,7 +40,7 @@ func member(ctx context.Context, path, value string) ([]byte, []byte, error) {
 		return nil, nil, err
 	}
 	var m checkout.Manifest
-	if err = checkedJSON(raw, &m); err != nil {
+	if err = strictjson.Decode(raw, &m); err != nil {
 		return nil, nil, err
 	}
 	if len(m.Layers) != 1 {
@@ -54,7 +55,7 @@ func member(ctx context.Context, path, value string) ([]byte, []byte, error) {
 }
 func equalJSON(a, b []byte) bool {
 	var x, y any
-	return checkedJSON(a, &x) == nil && checkedJSON(b, &y) == nil && reflect.DeepEqual(x, y)
+	return strictjson.Decode(a, &x) == nil && strictjson.Decode(b, &y) == nil && reflect.DeepEqual(x, y)
 }
 func proofBinding(ctx context.Context, path, proof string, installer []byte, r Receipt, verify Verify) error {
 	raw, err := read(ctx, path, "manifest", proof, limit)
@@ -62,7 +63,7 @@ func proofBinding(ctx context.Context, path, proof string, installer []byte, r R
 		return err
 	}
 	var m checkout.Manifest
-	if err = checkedJSON(raw, &m); err != nil {
+	if err = strictjson.Decode(raw, &m); err != nil {
 		return err
 	}
 	if len(m.Layers) != 1 {
@@ -90,7 +91,7 @@ func proofBinding(ctx context.Context, path, proof string, installer []byte, r R
 			Payload     []byte
 		}
 	}
-	if err = checkedJSON(bundle, &envelope); err != nil {
+	if err = strictjson.Decode(bundle, &envelope); err != nil {
 		return err
 	}
 	dsse := envelope.DSSEEnvelope
@@ -109,13 +110,13 @@ func graph(ctx context.Context, s Layouts, destination bool, r Receipt, proof st
 		return nil, err
 	}
 	var refs map[string]json.RawMessage
-	if err = checkedJSON(config, &refs); err != nil {
+	if err = strictjson.Decode(config, &refs); err != nil {
 		return nil, err
 	}
 	var roots []root
 	for _, role := range []string{"workload", "enrollment"} {
 		var ref string
-		if err = checkedJSON(refs[role], &ref); err != nil {
+		if err = strictjson.Decode(refs[role], &ref); err != nil {
 			return nil, err
 		}
 		value, ok := strings.CutPrefix(ref, retainedPackage+"/argo@")

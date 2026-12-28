@@ -47,16 +47,12 @@ jobs:
           go mod tidy -diff
           go mod verify
           go vet ./...
-          go test -count=1 ./...
+          go test -count=1 -json ./... > "$RUNNER_TEMP/cases.json" || { cat "$RUNNER_TEMP/cases.json"; exit 1; }
           go test -race -count=1 ./...
           go build -trimpath -o "$RUNNER_TEMP/promotion" ./cmd/perfeng-promotion
           go build -a -trimpath -o "$RUNNER_TEMP/rebuild" ./cmd/perfeng-promotion
           cmp "$RUNNER_TEMP/promotion" "$RUNNER_TEMP/rebuild"
-          cd "$RUNNER_TEMP"
-          ./promotion --help
-          # Keep verification closed until all migration cases qualify.
-          echo "Issue 40 migration evidence incomplete" >&2
-          exit 1
+          go run ./internal/verify "$RUNNER_TEMP/promotion" < "$RUNNER_TEMP/cases.json"
 
   promote:
     needs: verify
