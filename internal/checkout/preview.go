@@ -5,11 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/stanimirivanov/registry-operations/internal/ociread"
 	"github.com/stanimirivanov/registry-operations/internal/strictjson"
 )
 
@@ -43,8 +43,8 @@ type Preview struct {
 func descriptor(media string, b []byte) Descriptor {
 	return Descriptor{media, fmt.Sprintf("sha256:%x", sha256.Sum256(b)), len(b)}
 }
-func members(root *os.Root, selected string) ([]Descriptor, []byte, error) {
-	read := func(value string) ([]byte, error) {
+func members(root *os.Root, selected string, data map[string][]byte) ([]Descriptor, []byte, error) {
+	read := func(value string, limit int) ([]byte, error) {
 		if !digestPattern.MatchString(value) {
 			return nil, errors.New("invalid digest")
 		}
@@ -53,19 +53,19 @@ func members(root *os.Root, selected string) ([]Descriptor, []byte, error) {
 			return nil, err
 		}
 		defer f.Close()
-		b, err := io.ReadAll(io.LimitReader(f, (4<<20)+1))
-		if len(b) > 4<<20 {
-			return nil, errors.New("exceeds synthetic fixture budget")
-		}
+		b, err := ociread.Read(f, limit)
 		if err != nil {
 			return nil, err
 		}
 		if descriptor("", b).Digest != value {
 			return nil, errors.New("digest mismatch")
 		}
+		if data != nil {
+			data[value] = b
+		}
 		return b, nil
 	}
-	b, err := read(selected)
+	b, err := read(selected, ociread.Limit)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -80,7 +80,7 @@ func members(root *os.Root, selected string) ([]Descriptor, []byte, error) {
 	list = append(list, m.Layers...)
 	var config []byte
 	for i, d := range list[1:] {
-		b, err = read(d.Digest)
+		b, err = read(d.Digest, d.Size)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -97,7 +97,16 @@ func PreviewCheckout(path string, bundle []byte) (Preview, error) {
 	return preview(path, bundle, Installer, Proof)
 }
 func preview(path string, bundle []byte, installer, proof string) (Preview, error) {
+	return collect(path, bundle, installer, proof, nil)
+}
+
+// The fixed three source roots each have one config and one layer. Keep at
+// most nine bounded source objects for the lifetime of a prepared copy.
+func collect(path string, bundle []byte, installer, proof string, data map[string][]byte) (Preview, error) {
 	var p Preview
+	if len(bundle) > ociread.Limit {
+		return p, errors.New("proof bundle exceeds fixture budget")
+	}
 	layer := descriptor(bundleType, bundle)
 	if layer.Digest != proof {
 		return p, errors.New("proof bundle differs from the Operations receipt")
@@ -107,7 +116,7 @@ func preview(path string, bundle []byte, installer, proof string) (Preview, erro
 		return p, err
 	}
 	defer root.Close()
-	release, c, err := members(root, installer)
+	release, c, err := members(root, installer, data)
 	if err != nil {
 		return p, err
 	}
@@ -127,7 +136,7 @@ func preview(path string, bundle []byte, installer, proof string) (Preview, erro
 		if !ok {
 			return p, errors.New("unexpected checkout Argo package")
 		}
-		items, _, err := members(root, value)
+		items, _, err := members(root, value, data)
 		if err != nil {
 			return p, err
 		}

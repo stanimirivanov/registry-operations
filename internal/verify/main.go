@@ -18,6 +18,7 @@ import (
 const module = "github.com/stanimirivanov/registry-operations/"
 
 var required = map[string][]string{
+	"internal/ociread": {"TestReadBudget", "TestBoundedCommand"},
 	"internal/retained": {
 		"TestCompletedRead", "TestDeadlineAndReaping/false", "TestDeadlineAndReaping/true",
 		"TestRetainedLayouts/oversize", "TestRetainedLayouts/repeat", "TestUnreviewedSelection",
@@ -27,6 +28,7 @@ var required = map[string][]string{
 	},
 	"cmd/perfeng-promotion": {"TestPreviewRefusals/C01", "TestPreviewRefusals/C02", "TestFrozenPromotion/U14", "TestFrozenPromotion/U15", "TestFrozenPromotion/reviewed_IDs_remain_frozen"},
 	"internal/checkout": {
+		"TestSourceBounds", "TestLayoutReadLimit/exact", "TestLayoutReadLimit/over", "TestLayoutReadLimit/short", "TestLayoutReadLimit/changed", "TestLayoutReadLimit/restored", "TestCatalogCanonicalFields", "TestCatalogCanonicalFields/id", "TestCatalogCanonicalFields/login", "TestCatalogCanonicalFields/tags",
 		"TestPreviewInventory/valid", "TestPreviewInventory/checkout_installer_config", "TestPreviewInventory/checkout_enrollment_layer", "TestPreviewInventory/checkout_workload_layer",
 		"TestVersions/U01", "TestVersions/U02", "TestLostAcknowledgement/synthetic",
 		"TestStagingPreflight/releases/untagged", "TestStagingPreflight/releases/identity",

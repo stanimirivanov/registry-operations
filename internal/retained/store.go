@@ -5,49 +5,22 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"io"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/stanimirivanov/registry-operations/internal/ociread"
 )
 
-const limit = 4 << 20
+const limit = ociread.Limit
 
 var address = regexp.MustCompile("^sha256:[0-9a-f]{64}$")
 
 func digest(b []byte) string { return fmt.Sprintf("sha256:%x", sha256.Sum256(b)) }
 func readCommand(ctx context.Context, n int, program string, args ...string) ([]byte, error) {
-	if n < 0 || n > limit {
-		return nil, errors.New("invalid OCI size")
-	}
-	cmd := exec.CommandContext(ctx, program, args...)
-	output, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	if err = cmd.Start(); err != nil {
-		return nil, err
-	}
-	b, err := io.ReadAll(io.LimitReader(output, int64(n)+1))
-	if len(b) > n {
-		err = errors.New("OCI object exceeds synthetic fixture budget")
-	}
-	if err != nil {
-		_ = cmd.Process.Kill()
-	}
-	status := cmd.Wait()
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	if err != nil {
-		return nil, err
-	}
-	if status != nil {
-		return nil, status
-	}
-	return b, nil
+	return ociread.Command(ctx, exec.CommandContext(ctx, program, args...), n)
 }
 
 // Layouts names the two local package pairs used by the offline rehearsal.

@@ -2,6 +2,7 @@ package checkout
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"net/url"
 	"strconv"
@@ -21,48 +22,67 @@ func catalog(pkg string, get func(...string) ([]byte, int)) (inventory, error) {
 	raw, exit := get("api", "--include", path)
 	header, body, ok := bytes.Cut(bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n")), []byte("\n\n"))
 	line, _, _ := strings.Cut(string(header), "\n")
-	fields := strings.Fields(line)
-	if !ok || len(fields) < 2 || !strings.HasPrefix(fields[0], "HTTP/") {
+	status := strings.Fields(line)
+	if !ok || len(status) < 2 || !strings.HasPrefix(status[0], "HTTP/") {
 		return inventory{}, errors.New("package metadata unavailable")
 	}
-	if exit == 1 && fields[1] == "404" {
+	if exit == 1 && status[1] == "404" {
 		return inventory{}, nil
 	}
-	if exit != 0 || fields[1] != "200" {
+	if exit != 0 || status[1] != "200" {
 		return inventory{}, errors.New("package metadata lookup failed")
 	}
-	var meta struct {
-		ID               int64
-		Name, Visibility string
-		Owner            struct{ Login string }
-		Type             string `json:"package_type"`
-		Count            *int   `json:"version_count"`
-	}
+	var meta fields
 	if err := strictjson.Decode(body, &meta); err != nil {
 		return inventory{}, err
 	}
-	if meta.ID <= 0 || meta.Name != name || meta.Owner.Login != "stanimirivanov" || meta.Type != "container" {
+	var id int64
+	var count int
+	var owner fields
+	var login, pkgName, kind, visibility string
+	if !meta.read("id", &id) || id <= 0 || !meta.read("name", &pkgName) || pkgName != name ||
+		!meta.read("owner", &owner) || !owner.read("login", &login) || login != "stanimirivanov" ||
+		!meta.read("package_type", &kind) || kind != "container" || !meta.read("visibility", &visibility) {
 		return inventory{}, errors.New("wrong package identity")
 	}
-	raw, exit = get("api", "--paginate", "--slurp", path+"/versions?state=active&per_page=100")
-	var pages [][]struct {
-		Name     string
-		Metadata struct{ Container struct{ Tags []string } }
+	if !meta.read("version_count", &count) || count < 0 {
+		return inventory{}, errors.New("invalid package inventory count")
 	}
+	raw, exit = get("api", "--paginate", "--slurp", path+"/versions?state=active&per_page=100")
+	var pages [][]fields
 	if exit != 0 || strictjson.Decode(raw, &pages) != nil || len(pages) == 0 {
 		return inventory{}, errors.New("invalid version pages")
 	}
-	inv := inventory{id: strconv.FormatInt(meta.ID, 10), visibility: meta.Visibility}
+	inv := inventory{id: strconv.FormatInt(id, 10), visibility: visibility}
 	for _, page := range pages {
 		if page == nil {
 			return inventory{}, errors.New("invalid version pages")
 		}
 		for _, row := range page {
-			inv.rows = append(inv.rows, Version{row.Name, row.Metadata.Container.Tags})
+			var version Version
+			var metadata, container fields
+			if !row.read("name", &version.Digest) || !row.read("metadata", &metadata) || !metadata.read("container", &container) || !container.read("tags", &version.Tags) {
+				return inventory{}, errors.New("invalid catalog version")
+			}
+			inv.rows = append(inv.rows, version)
 		}
 	}
-	if meta.Count == nil || len(inv.rows) != *meta.Count {
+	if len(inv.rows) != count {
 		return inventory{}, errors.New("incomplete or changing package inventory")
 	}
 	return inv, nil
+}
+
+// Decode the exact wire key. Struct decoding would merge case variants.
+// The enclosing strict decoder has already rejected identical keys.
+type fields map[string]json.RawMessage
+
+func (f fields) read(key string, dst any) bool {
+	for name := range f {
+		if name != key && strings.EqualFold(name, key) {
+			return false
+		}
+	}
+	raw, ok := f[key]
+	return ok && !bytes.Equal(raw, []byte("null")) && json.Unmarshal(raw, dst) == nil
 }

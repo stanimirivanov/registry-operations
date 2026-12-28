@@ -183,7 +183,7 @@ func TestLostAcknowledgement(t *testing.T) {
 		in.installer = Installer
 		in.proof = Proof
 		in.manifest = "sha256:63ae47b3bbace37a8214085bb4121cea013d6cde1bb8d63e3669f7634d29f759"
-		b, err := os.ReadFile(proof)
+		b, err := readFile(proof, 4<<20)
 		if err != nil {
 			t.Fatal("cannot read supplied producer fixture")
 		}

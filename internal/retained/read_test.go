@@ -37,7 +37,12 @@ func TestDeadlineAndReaping(t *testing.T) {
 			t.Setenv("RO40_CLOSE", strconv.FormatBool(closed))
 			ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 			defer cancel()
+			started := time.Now()
 			raw, err := readCommand(ctx, 1, os.Args[0], "-test.run=^TestReaderChild$")
+			// Allow 1.7 s of scheduling margin but reject a natural four-second exit.
+			if elapsed := time.Since(started); elapsed >= 2*time.Second {
+				t.Errorf("300 ms read deadline returned after %v", elapsed)
+			}
 			if !errors.Is(err, context.DeadlineExceeded) || raw != nil {
 				t.Fatalf("expected timeout, got %v", err)
 			}

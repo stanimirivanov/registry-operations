@@ -54,3 +54,60 @@ func TestCatalogHTTP(t *testing.T) {
 		})
 	}
 }
+
+func TestCatalogCanonicalFields(t *testing.T) {
+	const meta = `{"id":1,"name":"perfeng-deploy/argo","visibility":"private","owner":{"login":"stanimirivanov","avatar_url":"extension"},"package_type":"container","version_count":1,"extra":{"ID":7}}`
+	const pages = `[[{"name":"digest","metadata":{"container":{"tags":["ok"],"extension":1},"other":2},"id":3}]]`
+	read := func(metadata, versions string) (inventory, error) {
+		return catalog(argo, func(args ...string) ([]byte, int) {
+			if args[1] == "--include" {
+				return []byte("HTTP/2.0 200 OK\r\n\r\n" + metadata), 0
+			}
+			return []byte(versions), 0
+		})
+	}
+	for _, tc := range []struct {
+		name, field, other string
+		page               bool
+	}{
+		{"id", `"id":1`, `"ID":2`, false},
+		{"duplicate", `"id":1`, `"id":2`, false},
+		{"owner", `"owner":{"login":"stanimirivanov","avatar_url":"extension"}`, `"Owner":{}`, false},
+		{"login", `"login":"stanimirivanov"`, `"Login":"other"`, false},
+		{"visibility", `"visibility":"private"`, `"Visibility":"public"`, false},
+		{"type", `"package_type":"container"`, `"PACKAGE_TYPE":"other"`, false},
+		{"count", `"version_count":1`, `"Version_Count":2`, false},
+		{"package name", `"name":"perfeng-deploy/argo"`, `"NAME":"other"`, false},
+		{"version name", `"name":"digest"`, `"NAME":"other"`, true},
+		{"metadata", `"metadata":{"container":{"tags":["ok"],"extension":1},"other":2}`, `"Metadata":{}`, true},
+		{"container", `"container":{"tags":["ok"],"extension":1}`, `"Container":{}`, true},
+		{"tags", `"tags":["ok"]`, `"TAGS":[]`, true},
+		{"duplicate tags", `"tags":["ok"]`, `"tags":[]`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, replacement := range []string{tc.other + "," + tc.field, tc.field + "," + tc.other, tc.other} {
+				if strings.HasPrefix(tc.name, "duplicate") && replacement == tc.other {
+					continue
+				}
+				m, p := meta, pages
+				if tc.page {
+					p = strings.Replace(p, tc.field, replacement, 1)
+				} else {
+					m = strings.Replace(m, tc.field, replacement, 1)
+				}
+				if _, err := read(m, p); err == nil {
+					t.Errorf("accepted %s", replacement)
+				}
+			}
+		})
+	}
+	for _, pair := range []string{`"id":2,"ID":1`, `"ID":1,"id":2`} {
+		if _, err := read(strings.Replace(meta, `"id":1`, pair, 1), pages); err == nil {
+			t.Errorf("accepted %s", pair)
+		}
+	}
+	got, err := read(meta, pages)
+	if err != nil || !reflect.DeepEqual(got, inventory{"1", "private", []Version{{"digest", []string{"ok"}}}}) {
+		t.Fatal(got, err)
+	}
+}

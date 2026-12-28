@@ -163,6 +163,7 @@ func retainedCases(t *testing.T, layout string) {
 					t.Fatal("lost proof layer must prevent success")
 				}
 			case "repeat", "interruption-conflict":
+				checkRetained := retainedOracle(t, s, selected, refs)
 				if mode == "interruption-conflict" {
 					stop := errors.New("interrupted")
 					_, err := run(func(ctx context.Context, src, dst, d, tag string) error {
@@ -184,10 +185,12 @@ func retainedCases(t *testing.T, layout string) {
 				if err != nil || !reflect.DeepEqual(got, refs) {
 					t.Fatalf("wrong result %v %v", got, err)
 				}
+				checkRetained()
 				got, err = run(func(context.Context, string, string, string, string) error { return errors.New("redundant copy") })
 				if err != nil || !reflect.DeepEqual(got, refs) {
 					t.Fatalf("retry %v", err)
 				}
+				checkRetained()
 				if mode == "interruption-conflict" {
 					tag := strings.ReplaceAll(selected, ":", "-") + "-provenance"
 					if err := copyRoot(ctx, s.path(false, "releases"), s.path(true, "releases"), selected, tag); err != nil {
@@ -247,4 +250,59 @@ func importProducer(t *testing.T, layout string, s Layouts, refs map[string]stri
 		refs[role] = ref
 	}
 	return r
+}
+
+// Capture the fixture bytes before promotion. Resolve destination tags without
+// sharing the writer's naming or readback code.
+func retainedOracle(t *testing.T, s Layouts, selected string, refs map[string]string) func() {
+	t.Helper()
+	type expectedRoot struct {
+		path, tag, digest string
+		objects           map[string][]byte
+	}
+	var expected []expectedRoot
+	for role, pkg := range map[string]string{"enrollment": "argo", "workload": "argo", "installer": "releases", "provenance": "releases"} {
+		_, value, ok := strings.Cut(refs[role], "@")
+		if !ok {
+			t.Fatal("missing fixture role", role)
+		}
+		tag := "sha256-" + strings.TrimPrefix(selected, "sha256:") + "-" + role
+		item := expectedRoot{filepath.Join(s.Destination, pkg), tag, value, map[string][]byte{}}
+		capture := func(d string) []byte {
+			raw, err := os.ReadFile(filepath.Join(s.Source, pkg, "blobs", "sha256", strings.TrimPrefix(d, "sha256:")))
+			if err != nil || fmt.Sprintf("sha256:%x", sha256.Sum256(raw)) != d {
+				t.Fatal("invalid source object", role, d, err)
+			}
+			item.objects[d] = raw
+			return raw
+		}
+		type child struct{ Digest string }
+		var manifest struct {
+			Config child
+			Layers []child
+		}
+		if err := json.Unmarshal(capture(value), &manifest); err != nil {
+			t.Fatal(err)
+		}
+		capture(manifest.Config.Digest)
+		for _, layer := range manifest.Layers {
+			capture(layer.Digest)
+		}
+		expected = append(expected, item)
+	}
+	return func() {
+		t.Helper()
+		for _, item := range expected {
+			actual, err := exec.CommandContext(t.Context(), "oras", "resolve", "--oci-layout", item.path+":"+item.tag).Output()
+			if err != nil || strings.TrimSpace(string(actual)) != item.digest {
+				t.Fatalf("wrong retained binding for %s: got %q want %s (%v)", item.tag, actual, item.digest, err)
+			}
+			for d, want := range item.objects {
+				got, err := os.ReadFile(filepath.Join(item.path, "blobs", "sha256", strings.TrimPrefix(d, "sha256:")))
+				if err != nil || !bytes.Equal(got, want) {
+					t.Fatalf("retained bytes differ for %s %s: %v", item.tag, d, err)
+				}
+			}
+		}
+	}
 }

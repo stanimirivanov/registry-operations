@@ -7,8 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
-	"path/filepath"
 	"strings"
 )
 
@@ -62,7 +60,8 @@ type plan struct {
 }
 
 func prepare(in selection) ([]plan, error) {
-	p, err := preview(in.layout, in.bundle, in.installer, in.proof)
+	data := make(map[string][]byte)
+	p, err := collect(in.layout, in.bundle, in.installer, in.proof, data)
 	if err != nil {
 		return nil, err
 	}
@@ -73,12 +72,9 @@ func prepare(in selection) ([]plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	data := map[string][]byte{in.manifest: append(wire, '\n'), in.proof: in.bundle, p.ProofManifest.Config.Digest: []byte("{}")}
-	source, err := os.OpenRoot(in.layout)
-	if err != nil {
-		return nil, err
-	}
-	defer source.Close()
+	data[in.manifest] = append(wire, '\n')
+	data[in.proof] = bytes.Clone(in.bundle)
+	data[p.ProofManifest.Config.Digest] = []byte("{}")
 	var plans []plan
 	for _, pkg := range []string{argo, releases} {
 		if len(in.ids) != 2 || in.ids[pkg] == "" {
@@ -86,13 +82,6 @@ func prepare(in selection) ([]plan, error) {
 		}
 		dst := plan{pkg: pkg, id: in.ids[pkg], objects: data}
 		for _, d := range p.Packages[pkg] {
-			if _, ok := data[d.Digest]; !ok {
-				b, err := source.ReadFile(filepath.Join("blobs", "sha256", d.Digest[7:]))
-				if err != nil {
-					return nil, err
-				}
-				data[d.Digest] = b
-			}
 			if descriptor(d.MediaType, data[d.Digest]) != d {
 				return nil, errors.New("wrong source bytes")
 			}

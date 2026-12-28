@@ -5,10 +5,15 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+
+	"github.com/stanimirivanov/registry-operations/internal/ociread"
 )
 
 // CopyBlob stages immutable content and verifies the returned bytes by digest.
 func CopyBlob(ctx context.Context, endpoint string, data []byte, options ...string) error {
+	if len(data) > ociread.Limit {
+		return fmt.Errorf("blob exceeds fixture budget")
+	}
 	d := descriptor("", data)
 	ref := endpoint + "@" + d.Digest
 	args := append([]string{"blob", "push"}, options...)
@@ -20,7 +25,7 @@ func CopyBlob(ctx context.Context, endpoint string, data []byte, options ...stri
 	}
 	args = append([]string{"blob", "fetch"}, options...)
 	args = append(args, "--output", "-", ref)
-	got, err := exec.CommandContext(ctx, "oras", args...).Output()
+	got, err := ociread.Command(ctx, exec.CommandContext(ctx, "oras", args...), len(data))
 	if err != nil {
 		return fmt.Errorf("read back blob: %w", err)
 	}

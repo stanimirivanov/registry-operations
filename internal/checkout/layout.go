@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/stanimirivanov/registry-operations/internal/ociread"
 )
 
 // layoutStore uses real OCI layouts for the offline copy and readback boundary.
@@ -25,7 +28,7 @@ func (s layoutStore) option() string {
 }
 func (s layoutStore) path(pkg string) string { return filepath.Join(s.dir, filepath.Base(pkg)) }
 func (s layoutStore) index(pkg string) ([]Version, error) {
-	b, err := os.ReadFile(filepath.Join(s.path(pkg), "index.json"))
+	b, err := readFile(filepath.Join(s.path(pkg), "index.json"), ociread.Limit)
 	if err != nil {
 		return nil, err
 	}
@@ -57,13 +60,13 @@ func (s layoutStore) bindings(ctx context.Context, pkg string) (map[string]strin
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	path := s.path(pkg)
-	b, err := exec.CommandContext(ctx, "oras", "repo", "tags", s.option(), path).Output()
+	b, err := ociread.Command(ctx, exec.CommandContext(ctx, "oras", "repo", "tags", s.option(), path), ociread.Limit)
 	if err != nil {
 		return nil, err
 	}
 	result := map[string]string{}
 	for _, tag := range strings.Fields(string(b)) {
-		raw, err := exec.CommandContext(ctx, "oras", "resolve", s.option(), path+":"+tag).Output()
+		raw, err := ociread.Command(ctx, exec.CommandContext(ctx, "oras", "resolve", s.option(), path+":"+tag), 256)
 		if err != nil {
 			return nil, err
 		}
@@ -86,7 +89,20 @@ func (s layoutStore) push(ctx context.Context, pkg string, d Descriptor, b []byt
 	cmd.Stdin = bytes.NewReader(b)
 	return cmd.Run()
 }
+func readFile(path string, n int) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return ociread.Read(f, n)
+}
 func (s layoutStore) read(ctx context.Context, pkg string, d Descriptor) ([]byte, error) {
+	if !digestPattern.MatchString(d.Digest) {
+		return nil, errors.New("invalid digest")
+	}
+	var raw []byte
+	var err error
 	if s.remote {
 		ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 		defer cancel()
@@ -94,7 +110,16 @@ func (s layoutStore) read(ctx context.Context, pkg string, d Descriptor) ([]byte
 		if d.MediaType == manifestType {
 			kind = "manifest"
 		}
-		return exec.CommandContext(ctx, "oras", kind, "fetch", s.option(), "--output", "-", s.path(pkg)+"@"+d.Digest).Output()
+		cmd := exec.CommandContext(ctx, "oras", kind, "fetch", s.option(), "--output", "-", s.path(pkg)+"@"+d.Digest)
+		raw, err = ociread.Command(ctx, cmd, d.Size)
+	} else {
+		raw, err = readFile(filepath.Join(s.path(pkg), "blobs", "sha256", d.Digest[7:]), d.Size)
 	}
-	return os.ReadFile(filepath.Join(s.path(pkg), "blobs", "sha256", d.Digest[7:]))
+	if err != nil {
+		return nil, err
+	}
+	if descriptor("", raw).Digest != d.Digest {
+		return nil, errors.New("wrong destination bytes")
+	}
+	return raw, nil
 }
