@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 )
 
 // Decode rejects ambiguous documents before decoding them into a typed record.
@@ -58,4 +59,19 @@ func checkValue(dec *json.Decoder) error {
 	}
 	_, err = dec.Token()
 	return err
+}
+
+// Fields holds an object parsed by Decode.
+// The enclosing strict decoder has already rejected identical keys.
+type Fields map[string]json.RawMessage
+
+// Read requires the exact wire key and rejects case variants.
+func (f Fields) Read(key string, dst any) bool {
+	for name := range f {
+		if name != key && strings.EqualFold(name, key) {
+			return false
+		}
+	}
+	raw, ok := f[key]
+	return ok && !bytes.Equal(raw, []byte("null")) && json.Unmarshal(raw, dst) == nil
 }

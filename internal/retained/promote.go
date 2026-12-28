@@ -2,6 +2,7 @@ package retained
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -85,17 +86,16 @@ func proofBinding(ctx context.Context, path, proof string, installer []byte, r R
 	if _, err = child(ctx, path, m.Config); err != nil {
 		return err
 	}
-	var envelope struct {
-		DSSEEnvelope struct {
-			PayloadType string
-			Payload     []byte
-		}
-	}
+	var envelope, dsse strictjson.Fields
 	if err = strictjson.Decode(bundle, &envelope); err != nil {
 		return err
 	}
-	dsse := envelope.DSSEEnvelope
-	if dsse.PayloadType != "application/vnd.in-toto+json" || !equalJSON(dsse.Payload, r.Statement) {
+	var payloadType, encoded string
+	if !envelope.Read("dsseEnvelope", &dsse) || !dsse.Read("payloadType", &payloadType) || !dsse.Read("payload", &encoded) {
+		return errors.New("invalid DSSE envelope")
+	}
+	payload, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil || strings.ContainsAny(encoded, "\r\n") || payloadType != "application/vnd.in-toto+json" || !equalJSON(payload, r.Statement) {
 		return errors.New("wrong signed subject, builder, or release materials")
 	}
 	if verify == nil {

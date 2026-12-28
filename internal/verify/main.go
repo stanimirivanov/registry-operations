@@ -23,6 +23,7 @@ var required = map[string][]string{
 		"TestCompletedRead", "TestDeadlineAndReaping/false", "TestDeadlineAndReaping/true",
 		"TestRetainedLayouts/oversize", "TestRetainedLayouts/repeat", "TestUnreviewedSelection",
 		"TestRetainedLayouts/subject", "TestRetainedLayouts/materials", "TestRetainedLayouts/signer",
+		"TestRetainedLayouts/dsse/envelope", "TestRetainedLayouts/dsse/payload", "TestRetainedLayouts/dsse/type",
 		"TestRetainedLayouts/missing-layer", "TestRetainedLayouts/interruption-conflict",
 		"TestAmbiguousStatementRefused",
 	},
@@ -39,7 +40,7 @@ var required = map[string][]string{
 		"TestEnrollmentRequest", "TestRegistryBlobReadback", "TestRegistryReferrer",
 		"TestChangedProofBeforeStaging", "TestVerifyAndCorruption/U23", "TestVerifyAndCorruption/U24", "TestVerifyAndCorruption/U25", "TestVersions/U26",
 		"TestMarkerRetirement", "TestMarkerRetirement/U28", "TestMarkerRetirement/U29", "TestMarkerRetirement/U30",
-		"TestAppendRecovery", "TestMissingHistoryStopsAllWrites", "TestAppendRecovery/wrong-id", "TestAppendRecovery/foreign-version",
+		"TestHistoricalAttemptRecorded", "TestAppendRecovery", "TestMissingHistoryStopsAllWrites", "TestAppendRecovery/wrong-id", "TestAppendRecovery/foreign-version",
 		"TestHistory", "TestMissingResolvedHistory", "TestHistoryChangesBeforeFirstWrite",
 	},
 }

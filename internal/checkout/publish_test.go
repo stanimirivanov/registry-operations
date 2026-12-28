@@ -15,12 +15,14 @@ import (
 	"testing"
 )
 
+type writeAttempt struct{ pkg, tag string }
+
 type rehearsal struct {
 	layoutStore
 	rows            map[string][]Version
 	bindingsFixture map[string][]Version
 	ids, visibility map[string]string
-	writes          []string
+	writes          []writeAttempt
 	lose            bool
 }
 
@@ -44,7 +46,7 @@ func (s *rehearsal) bindings(ctx context.Context, pkg string) (map[string]string
 	return m, nil
 }
 func (s *rehearsal) push(ctx context.Context, pkg string, d Descriptor, b []byte, tag string) error {
-	s.writes = append(s.writes, pkg)
+	s.writes = append(s.writes, writeAttempt{pkg, tag})
 	if err := s.layoutStore.push(ctx, pkg, d, b, tag); err != nil {
 		return err
 	}
@@ -143,6 +145,10 @@ func TestAppendRecovery(t *testing.T) {
 		})
 	}
 	got, err := publish(t.Context(), in, s, appendPublic)
+	priorBindings := historical(t)
+	if historicalAttempt(s.writes, priorBindings) {
+		t.Fatal("attempted historical tag during append")
+	}
 	if err != nil || len(got.Copied) != 4 {
 		t.Fatalf("append: %+v %v", got, err)
 	}
@@ -159,9 +165,15 @@ func TestAppendRecovery(t *testing.T) {
 			}
 		}
 	}
-	s.writes = nil
+	beforeRetry := len(s.writes)
+	if beforeRetry == 0 {
+		t.Fatal("no append attempts recorded")
+	}
 	got, err = publish(t.Context(), in, s, appendPublic)
-	if err != nil || len(got.Copied) != 0 || len(s.writes) != 0 {
+	if historicalAttempt(s.writes[beforeRetry:], priorBindings) {
+		t.Fatal("attempted historical tag during retry")
+	}
+	if err != nil || len(got.Copied) != 0 || len(s.writes) != beforeRetry {
 		t.Fatalf("retry: %+v %v", got, err)
 	}
 }
@@ -194,7 +206,7 @@ func TestLostAcknowledgement(t *testing.T) {
 func checkLostAcknowledgement(t *testing.T, s *rehearsal, in selection) {
 	s.lose = true
 	_, err := publish(t.Context(), in, s, stage)
-	if err == nil || !strings.Contains(err.Error(), "lost acknowledgement") || len(s.writes) != 6 || slices.Contains(s.writes, releases) {
+	if err == nil || !strings.Contains(err.Error(), "lost acknowledgement") || len(s.writes) != 6 || slices.ContainsFunc(s.writes, func(w writeAttempt) bool { return w.pkg != argo }) {
 		t.Fatalf("interruption: %v %v", err, s.writes)
 	}
 	for pkg, count := range map[string]int{argo: 2, releases: 0} {
@@ -205,7 +217,7 @@ func checkLostAcknowledgement(t *testing.T, s *rehearsal, in selection) {
 	}
 	fresh := &rehearsal{layoutStore: s.layoutStore, ids: s.ids, visibility: s.visibility}
 	got, err := publish(t.Context(), in, fresh, stage)
-	if err != nil || len(got.Copied) != 2 || got.Packages[argo] != 5 || got.Packages[releases] != 6 || len(fresh.writes) != 6 || slices.Contains(fresh.writes, argo) {
+	if err != nil || len(got.Copied) != 2 || got.Packages[argo] != 5 || got.Packages[releases] != 6 || len(fresh.writes) != 6 || slices.ContainsFunc(fresh.writes, func(w writeAttempt) bool { return w.pkg != releases }) {
 		t.Fatalf("recovery: %+v %v %v", got, err, fresh.writes)
 	}
 	fresh.writes = nil
@@ -389,5 +401,38 @@ func TestChangedProofBeforeStaging(t *testing.T) {
 	in.manifest = fmt.Sprintf("sha256:%x", sha256.Sum256([]byte("another envelope")))
 	if _, err := publish(t.Context(), in, s, stage); err == nil || !strings.Contains(err.Error(), "changed proof manifest") || len(s.writes) != 0 {
 		t.Fatal(err, s.writes)
+	}
+}
+
+func historicalAttempt(attempts []writeAttempt, prior map[string][]Version) bool {
+	for _, w := range attempts {
+		if w.tag == "" {
+			continue
+		}
+		for _, row := range prior[w.pkg] {
+			if slices.Contains(row.Tags, w.tag) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func TestHistoricalAttemptRecorded(t *testing.T) {
+	s, _ := setup(t, appendPublic)
+	prior := historical(t)
+	for _, pkg := range []string{argo, releases} {
+		tag := prior[pkg][0].Tags[0]
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		err := s.push(ctx, pkg, Descriptor{MediaType: manifestType}, nil, tag)
+		if err == nil || !slices.Equal(s.writes, []writeAttempt{{pkg, tag}}) || !historicalAttempt(s.writes, prior) {
+			t.Fatal("failed historical push escaped observation", pkg)
+		}
+		roots, err := s.index(pkg)
+		if err != nil || len(roots) != 0 {
+			t.Fatal("canceled push changed layout", err)
+		}
+		s.writes = nil
 	}
 }

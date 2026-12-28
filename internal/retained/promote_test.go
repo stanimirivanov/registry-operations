@@ -35,7 +35,7 @@ func TestRetainedLayouts(t *testing.T) {
 	}
 }
 func retainedCases(t *testing.T, layout string) {
-	for _, mode := range []string{"repeat", "subject", "materials", "signer", "missing-layer", "interruption-conflict", "oversize"} {
+	for _, mode := range []string{"repeat", "dsse", "subject", "materials", "signer", "missing-layer", "interruption-conflict", "oversize"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
 			s := Layouts{t.TempDir(), t.TempDir()}
@@ -117,6 +117,9 @@ func retainedCases(t *testing.T, layout string) {
 				t.Fatal(err)
 			}
 			verify := func(document, signature []byte) error {
+				if mode == "materials" || mode == "subject" {
+					t.Fatal("unbound proof reached verifier")
+				}
 				if !bytes.Equal(document, installerBytes) || !bytes.Equal(signature, bundle) {
 					t.Fatal("wrong verification input")
 				}
@@ -134,6 +137,41 @@ func retainedCases(t *testing.T, layout string) {
 				return strings.Fields(string(b))
 			}
 			switch mode {
+			case "dsse":
+				encoded := base64.StdEncoding.EncodeToString(stmt)
+				canonical := fmt.Sprintf(`{"payload":%q,"payloadType":"application/vnd.in-toto+json"}`, encoded)
+				for _, tc := range []struct{ name, key, alias, valid, wrong string }{
+					{"envelope", "dsseEnvelope", "DSSEEnvelope", canonical, `{"payload":"e30=","payloadType":"application/vnd.in-toto+json"}`},
+					{"payload", "payload", "Payload", fmt.Sprintf("%q", encoded), `"e30="`},
+					{"type", "payloadType", "PayloadType", `"application/vnd.in-toto+json"`, `"other"`},
+				} {
+					t.Run(tc.name, func(t *testing.T) {
+						field := fmt.Sprintf("%q:%s", tc.key, tc.valid)
+						conflict := fmt.Sprintf("%q:%s", tc.alias, tc.wrong)
+						for _, replacement := range []string{field + "," + conflict, conflict + "," + field, fmt.Sprintf("%q:%s", tc.alias, tc.valid), field + "," + field} {
+							raw := strings.Replace(`{"dsseEnvelope":`+canonical+`}`, field, replacement, 1)
+							if !json.Valid([]byte(raw)) {
+								t.Fatal("invalid fixture")
+							}
+							badLayer := put("releases", bundleType, []byte(raw))
+							badProof := value(manifest("releases", object{"artifactType": bundleType, "subject": installer, "config": empty("releases"), "layers": []object{badLayer}}))
+							_, err := promote(ctx, s, selected, badProof, r, func([]byte, []byte) error { t.Fatal("ambiguous proof reached verifier"); return nil }, func(context.Context, string, string, string, string) error {
+								t.Fatal("ambiguous proof reached copy")
+								return nil
+							})
+							if err == nil || (!strings.Contains(err.Error(), "invalid DSSE envelope") && !strings.Contains(err.Error(), "duplicate JSON key")) {
+								t.Fatalf("expected DSSE field refusal, got %v", err)
+							}
+						}
+					})
+				}
+				if len(tags("argo"))+len(tags("releases")) != 0 {
+					t.Fatal("refusal changed retained layouts")
+				}
+				got, err := run(copyRoot)
+				if err != nil || !reflect.DeepEqual(got, refs) {
+					t.Fatalf("restored canonical proof: %v", err)
+				}
 			case "oversize":
 				b, err := read(ctx, filepath.Join(s.Source, "releases"), "manifest", selected, 1)
 				if b != nil || err == nil || !strings.Contains(err.Error(), "exceeds synthetic fixture budget") {
