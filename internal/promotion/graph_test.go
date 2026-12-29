@@ -101,3 +101,15 @@ func TestReceiverConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestPrivateDiagnostics(t *testing.T) {
+	const secret = "private.example/probe"
+	x := Replay{Fixture: []byte(secret)}
+	for _, value := range []any{Offline{Replay: x}, x, Object{Layer: x.Fixture}, Cosign{Root: x.Fixture}, Authority{Sources: [4]string{secret}}, struct{ Data Offline }{Offline{Replay: x}}} {
+		for _, format := range []string{"%s", "%+v", "%#v", "%q", "%x"} {
+			if !strings.Contains(fmt.Sprintf(format, value), "[private]") {
+				t.Fatal("unmasked caller input", format)
+			}
+		}
+	}
+}
