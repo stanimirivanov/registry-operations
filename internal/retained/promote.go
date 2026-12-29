@@ -41,7 +41,7 @@ func member(ctx context.Context, path, value string) ([]byte, []byte, error) {
 		return nil, nil, err
 	}
 	var m checkout.Manifest
-	if err = strictjson.Decode(raw, &m); err != nil {
+	if err = json.Unmarshal(raw, &m); err != nil {
 		return nil, nil, err
 	}
 	if len(m.Layers) != 1 {
@@ -64,7 +64,7 @@ func proofBinding(ctx context.Context, path, proof string, installer []byte, r R
 		return err
 	}
 	var m checkout.Manifest
-	if err = strictjson.Decode(raw, &m); err != nil {
+	if err = json.Unmarshal(raw, &m); err != nil {
 		return err
 	}
 	if len(m.Layers) != 1 {

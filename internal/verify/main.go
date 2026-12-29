@@ -23,6 +23,7 @@ var required = map[string][]string{
 	"internal/retained": {
 		"TestCompletedRead", "TestDeadlineAndReaping/false", "TestDeadlineAndReaping/true",
 		"TestRetainedLayouts/oversize", "TestRetainedLayouts/repeat", "TestUnreviewedSelection", "TestRetainedLayouts/invalid-utf8",
+		"TestRetainedLayouts/manifest-fields/config", "TestRetainedLayouts/manifest-fields/digest",
 		"TestRetainedLayouts/subject", "TestRetainedLayouts/materials", "TestRetainedLayouts/signer",
 		"TestRetainedLayouts/dsse/envelope", "TestRetainedLayouts/dsse/payload", "TestRetainedLayouts/dsse/type",
 		"TestRetainedLayouts/missing-layer", "TestRetainedLayouts/interruption-conflict",
@@ -30,6 +31,11 @@ var required = map[string][]string{
 	},
 	"cmd/perfeng-promotion": {"TestPreviewRefusals/C01", "TestPreviewRefusals/C02", "TestFrozenPromotion/U14", "TestFrozenPromotion/U15", "TestFrozenPromotion/reviewed_IDs_remain_frozen"},
 	"internal/checkout": {
+		"TestManifestWireNames", "TestManifestWireNames/conflicting-config", "TestManifestWireNames/manifest/config", "TestManifestWireNames/manifest/layers",
+		"TestManifestWireNames/manifest/schemaVersion", "TestManifestWireNames/manifest/mediaType", "TestManifestWireNames/manifest/artifactType", "TestManifestWireNames/manifest/subject",
+		"TestManifestWireNames/config/digest", "TestManifestWireNames/config/size", "TestManifestWireNames/config/mediaType",
+		"TestManifestWireNames/layers/digest", "TestManifestWireNames/layers/size", "TestManifestWireNames/layers/mediaType",
+		"TestManifestWireNames/subject/digest", "TestManifestWireNames/subject/size", "TestManifestWireNames/subject/mediaType",
 		"TestSourceBounds", "TestLayoutReadLimit/exact", "TestLayoutReadLimit/over", "TestLayoutReadLimit/short", "TestLayoutReadLimit/changed", "TestLayoutReadLimit/restored", "TestCatalogCanonicalFields", "TestCatalogCanonicalFields/id", "TestCatalogCanonicalFields/login", "TestCatalogCanonicalFields/tags",
 		"TestPreviewInventory/valid", "TestPreviewInventory/checkout_installer_config", "TestPreviewInventory/checkout_enrollment_layer", "TestPreviewInventory/checkout_workload_layer",
 		"TestVersions/U01", "TestVersions/U02", "TestLostAcknowledgement/synthetic",

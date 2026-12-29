@@ -80,7 +80,7 @@ func TestRetainedLayouts(t *testing.T) {
 	}
 }
 func retainedCases(t *testing.T, layout string) {
-	for _, mode := range []string{"repeat", "invalid-utf8", "dsse", "subject", "materials", "signer", "missing-layer", "interruption-conflict", "oversize"} {
+	for _, mode := range []string{"repeat", "manifest-fields", "invalid-utf8", "dsse", "subject", "materials", "signer", "missing-layer", "interruption-conflict", "oversize"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
 			s := Layouts{t.TempDir(), t.TempDir()}
@@ -182,6 +182,32 @@ func retainedCases(t *testing.T, layout string) {
 				return strings.Fields(string(b))
 			}
 			switch mode {
+			case "manifest-fields":
+				for _, key := range []string{"config", "digest"} {
+					t.Run(key, func(t *testing.T) {
+						field := []byte(fmt.Sprintf("%q:", key))
+						alias := []byte(fmt.Sprintf("%q:null,%q:", strings.ToUpper(key), key))
+						modified := bytes.Replace(installerBytes, field, alias, 1)
+						if bytes.Equal(modified, installerBytes) {
+							t.Fatal("missing installer field")
+						}
+						bad := put("releases", manifestType, modified)
+						roots := append(indices["releases"], bad)
+						write(filepath.Join(s.Source, "releases", "index.json"), wire(object{"schemaVersion": 2, "manifests": roots}))
+						receipt := r
+						receipt.Descriptor = value(bad)
+						_, err := promote(ctx, s, receipt.Descriptor, proof, receipt,
+							func([]byte, []byte) error { t.Fatal("unexpected verifier"); return nil },
+							func(context.Context, string, string, string, string) error { t.Fatal("unexpected copy"); return nil })
+						if err == nil || err.Error() != "invalid OCI manifest fields" {
+							t.Fatalf("expected manifest field refusal, got %v", err)
+						}
+					})
+				}
+				got, err := run(copyRoot)
+				if err != nil || !reflect.DeepEqual(got, refs) {
+					t.Fatalf("restored installer: %v", err)
+				}
 			case "invalid-utf8":
 				// Keep the signed payload valid. A lossy decoder could silently
 				// replace this byte in an otherwise unrelated string.

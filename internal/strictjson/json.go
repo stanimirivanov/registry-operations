@@ -71,11 +71,23 @@ type Fields map[string]json.RawMessage
 
 // Read requires the exact wire key and rejects case variants.
 func (f Fields) Read(key string, dst any) bool {
+	return f.decode(key, dst, true)
+}
+
+// Optional accepts an absent key while still rejecting aliases and nulls.
+func (f Fields) Optional(key string, dst any) bool {
+	return f.decode(key, dst, false)
+}
+
+func (f Fields) decode(key string, dst any, required bool) bool {
 	for name := range f {
 		if name != key && strings.EqualFold(name, key) {
 			return false
 		}
 	}
 	raw, ok := f[key]
-	return ok && !bytes.Equal(raw, []byte("null")) && json.Unmarshal(raw, dst) == nil
+	if !ok {
+		return !required
+	}
+	return !bytes.Equal(raw, []byte("null")) && json.Unmarshal(raw, dst) == nil
 }

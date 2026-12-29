@@ -70,7 +70,7 @@ func members(root *os.Root, selected string, data map[string][]byte) ([]Descript
 		return nil, nil, err
 	}
 	var m Manifest
-	if err = strictjson.Decode(b, &m); err != nil {
+	if err = json.Unmarshal(b, &m); err != nil {
 		return nil, nil, err
 	}
 	if len(m.Layers) != 1 {
