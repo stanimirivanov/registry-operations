@@ -78,8 +78,9 @@ type binding struct {
 // Request holds the expected selection by value, independent of any attempt.
 // It is safe for concurrent use. The zero value cannot resolve a result.
 type Request struct {
-	expected binding
-	id       string
+	expected       binding
+	id             string
+	sourceRevision string
 }
 
 // OfflinePerfeng binds the independently selected digests to the reviewed route.
@@ -97,7 +98,7 @@ func OfflinePerfeng(s Selection) (Request, error) {
 	if err != nil {
 		return Request{}, err
 	}
-	return Request{expected, fmt.Sprintf("sha256:%x", sha256.Sum256(encoded))}, nil
+	return Request{expected, fmt.Sprintf("sha256:%x", sha256.Sum256(encoded)), "cf701902739661e490c2efe1b491f17b0e0cd1a5"}, nil
 }
 
 // ID returns the exact custody lookup key, or "" for a zero Request.

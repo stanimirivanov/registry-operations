@@ -1,0 +1,4 @@
+[
+ {"phase":"write","actor":"9111727","package":"registry-qualification-owner-68-rd3cpkcb","visibility":"private","tag":"operations-write-81","version":1733707143,"before":"provisioning-marker","resolved":"sha256:06abeb3de53f2649fb3a7a5ceee742e93ddc337598a3b84cf7304c4beee5309b","reader":"packages-read","observed":"sha256:06abeb3de53f2649fb3a7a5ceee742e93ddc337598a3b84cf7304c4beee5309b","run":81,"id":17785870,"attempt":1,"link":"none","versions":1},
+ {"phase":"retire","actor":"9111727","package":"registry-qualification-owner-68-rd3cpkcb","visibility":"private","tag":"operations-write-81","version":1733707143,"before":"provisioning-marker,operations-write-81","resolved":"sha256:06abeb3de53f2649fb3a7a5ceee742e93ddc337598a3b84cf7304c4beee5309b","status":204,"reader":"packages-read","observed":"404,zero versions,no tags","run":82,"prior":81,"id":17785870,"attempt":1,"link":"1487521488/stanimirivanov/registry-operations","versions":1}
+]

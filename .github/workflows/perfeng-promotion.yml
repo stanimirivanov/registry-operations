@@ -34,12 +34,24 @@ jobs:
           go-version: "1.27.3"
           cache: false
       - uses: ./.github/actions/install-oras
+      - name: Stage the enrolled offline verifier
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSLo cosign https://github.com/sigstore/cosign/releases/download/v3.0.2/cosign-linux-amd64
+          echo "46dbdcb5467a3dfec2526923d0b3365e40c8d9dc00ec23d5aca3437449e8cbfd  cosign" | sha256sum --check --status
+      - name: Stage the reviewed SDK against go.sum
+        env:
+          GOWORK: "off"
+          GOTOOLCHAIN: local
+          GOPROXY: direct
+        run: go mod download github.com/stanimirivanov/deployment-primitives@v0.0.0-20261229113222-3dfaff71c1a6
       - name: Verify the Go module and installed CLI
         env:
           GOWORK: "off"
           GOPROXY: "off"
           GOTOOLCHAIN: local
           PERFENG_TEST_REGISTRY_PORT: ${{ job.services.registry.ports['5000'] }}
+          PERFENG_TEST_COSIGN: ${{ runner.temp }}/cosign
         run: |
           set -eu
           test "$(go env GOVERSION)" = go1.27.3

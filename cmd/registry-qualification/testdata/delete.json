@@ -1,0 +1,4 @@
+[
+ {"phase":"deny","actor":"publisher","package":"registry-qualification-a-bootstrap/visibility","visibility":"private","tag":"fixture-48046182811-1","version":1722345915,"before":"sha256:e39955ebc3175076f7a278a8945d05aaa44a8252ad5fca2a0de1a9d66c8d9cec","status":403,"reader":"packages-read","observed":"sha256:e39955ebc3175076f7a278a8945d05aaa44a8252ad5fca2a0de1a9d66c8d9cec","run":51},
+ {"phase":"control","actor":"admin","package":"registry-qualification-a-bootstrap/visibility","visibility":"private","tag":"fixture-48046182811-1","version":1722345915,"before":"sha256:e39955ebc3175076f7a278a8945d05aaa44a8252ad5fca2a0de1a9d66c8d9cec","status":204,"reader":"packages-read","observed":"404","run":52,"prior":51}
+]
