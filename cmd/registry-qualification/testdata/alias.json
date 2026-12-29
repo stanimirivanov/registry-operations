@@ -1,0 +1,4 @@
+[
+ {"phase":"seed","actor":"operations","package":"registry-qualification-a-retained/argo","visibility":"private","tag":"qualification-discovery","before":"absent","resolved":"sha256:d22c495257be1bf0c1fb7e35b2248ac8bd331d0e45eab6d1e4404052537f0a71","reader":"packages-read","observed":"sha256:d22c495257be1bf0c1fb7e35b2248ac8bd331d0e45eab6d1e4404052537f0a71"},
+ {"phase":"move","actor":"operations","package":"registry-qualification-a-retained/argo","visibility":"private","tag":"qualification-discovery","before":"sha256:d22c495257be1bf0c1fb7e35b2248ac8bd331d0e45eab6d1e4404052537f0a71","resolved":"sha256:4a6c4d0b36c9ddc39b697f8c2ce794cc0eb1d0d7bbc9d6f271d4d071feb052c9","reader":"packages-read","observed":"sha256:4a6c4d0b36c9ddc39b697f8c2ce794cc0eb1d0d7bbc9d6f271d4d071feb052c9"}
+]

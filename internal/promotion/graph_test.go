@@ -33,11 +33,14 @@ func makeRoot(config, layer []byte, media, kind string, subject []byte) Object {
 	return Object{wire(m), config, layer}
 }
 func sample() (Request, Replay, authenticator) {
+	return sampleConfig("perfeng.release.v2", []string{"v1"})
+}
+func sampleConfig(format string, caps []string) (Request, Replay, authenticator) {
 	e := offlineEnrollment()
 	empty := []byte("{}")
 	w := makeRoot(empty, []byte("W"), emptyType, tarType, nil)
 	a := makeRoot(empty, []byte("E"), emptyType, tarType, nil)
-	d := makeRoot(wire(map[string]string{"workload": e.RetainedArgo.Name + "@" + hash(w.Manifest), "enrollment": e.RetainedArgo.Name + "@" + hash(a.Manifest)}), []byte("installer"), releaseType, tarType, nil)
+	d := makeRoot(wire(map[string]any{"format": format, "targetCapabilities": caps, "workload": e.RetainedArgo.Name + "@" + hash(w.Manifest), "enrollment": e.RetainedArgo.Name + "@" + hash(a.Manifest)}), []byte("installer"), releaseType, tarType, nil)
 	stmt := []byte(fmt.Sprintf(`{"subject":[{"digest":{"sha256":%q}}],"predicate":{"buildDefinition":{"resolvedDependencies":[{"uri":"https://github.com/stanimirivanov/perfeng-deploy.git","digest":{"gitCommit":"cf701902739661e490c2efe1b491f17b0e0cd1a5"}}]},"runDetails":{"builder":{"id":%q}}}}`, hash(d.Manifest)[7:], e.Builder))
 	fixture := wire(map[string]any{"descriptor": hash(d.Manifest), "statement": json.RawMessage(stmt)})
 	e.Fixture = hash(fixture)
@@ -81,5 +84,20 @@ func TestRecordedGraph(t *testing.T) {
 		check(false)
 		r, x, v = sample()
 		check(true)
+	}
+}
+
+func TestReceiverConfig(t *testing.T) {
+	for _, tc := range []struct {
+		format string
+		caps   []string
+		ok     bool
+	}{
+		{"perfeng.release.v2", []string{"v1"}, true}, {"wrong", []string{"v1"}, false}, {"perfeng.release.v2", []string{""}, false}, {"perfeng.release.v2", nil, false}, {"perfeng.release.v2", []string{"v1"}, true},
+	} {
+		r, x, v := sampleConfig(tc.format, tc.caps)
+		if (r.verify(t.Context(), x, v) == nil) != tc.ok {
+			t.Fatal("release config")
+		}
 	}
 }

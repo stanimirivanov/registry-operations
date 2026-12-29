@@ -84,3 +84,55 @@ GOWORK=off GOPROXY=off GOTOOLCHAIN=local go test -count=1 ./internal/promotion
 directories. The second also tries a signed substitution of the candidate
 address for retained D, duplicate results and a different trust root.
 The tests restore the valid example after each refusal.
+
+## Replay a complete recorded graph
+
+Use Go 1.27.3 on Linux amd64. Stage the SDK from the reviewed
+[PR 46 merge](https://github.com/stanimirivanov/deployment-primitives/pull/46)
+with `go mod download` against go.sum. The merge and reviewed head share tree
+`15bedc6b0743cfda933481953902c6d7283bee78`. Stage the public Cosign 3.0.2
+Linux amd64 file as in the verification job. Then run
+
+```sh
+export GOWORK=off GOPROXY=off GOTOOLCHAIN=local
+PERFENG_TEST_COSIGN=/absolute/path/to/cosign go test -count=1 ./internal/promotion
+```
+
+The CI evidence reader requires the installed Cosign subtests. The verifier
+checks the executable and independently enrolled root digests, then passes
+unlinked snapshots of the root, exact P layer and D manifest to offline
+Cosign. The SDK checks each three-member graph, the subject and authenticated
+claims. Operations compares the whole statement to the pinned fixture,
+including the subject name, and checks the signed source revision separately
+from the Operations enrollment revision. The index test checks the second
+platform independently. The four Perfeng roots must be individual manifests.
+
+Supply Request.Resume with bounded immutable recordings only. Selection.Inventory
+is the SHA-256 digest of compact JSON containing four arrays in D, P, W, E
+order. Each array contains the manifest, config and layer digest strings
+including their sha256 prefixes. Obtain the expected digest independently.
+Each authority observation must cover the four named packages, visibility,
+resolved sources and exact grants. Use an exclusively controlled private
+directory with Linux flock, hard links and directory sync. No foreign writer
+may change it. Each role file holds a request ID, policy digest, mapping and
+three original byte strings. The policy binds the custody key, root digest
+and proof window. Tags are scoped by D and role. Changing P requires a new
+selection and conflicts with existing bindings. Preserve the old directory.
+
+Replay uses an existing signed v1 readback with the inventory as its evidence.
+Only after retained verification does it append that record. It creates no
+new attestation or historical claim. On a lost reply, reopen the same store
+and supply the same reviewed inputs. Completed records can be recovered
+without supplying Completion again. Inspect any conflict without removing
+history. A crash can leave an unused temporary file. The lock protects
+cooperating offline clients only. Keep the original route frozen on failure.
+
+The [prebuilt test data](testdata/installer) comes from
+[Perfeng 0be9263](https://github.com/stanimirivanov/perfeng-deploy/tree/0be9263ab13102c128bb1aaac4d54332b1e12735/tests/fixtures/installer-provenance).
+It uses a test-only request, public synthetic root and invalid-domain builder.
+D is 8ff58be0 and the exact bundle SHA-256 is
+`32f92ef598efd8653bc3cc96de2da9828ed814436b56d67e1c0a92ce858061dd`.
+The private D 0e12d017, hosted builder, actual grants and current public trust
+root remain unqualified. Perfeng #318 must independently enroll the private
+retained routes, read all four roles without candidate fallback and reject
+a changed role before acquisition. Keep #13 approval separate.

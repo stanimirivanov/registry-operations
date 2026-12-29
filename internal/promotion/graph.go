@@ -97,9 +97,16 @@ func (r Request) verify(ctx context.Context, x Replay, authenticate authenticato
 		return refused
 	}
 	var cfg strictjson.Fields
-	var w, a string
-	if strictjson.Decode(d.Config, &cfg) != nil || !cfg.Read("workload", &w) || !cfg.Read("enrollment", &a) || w != e.RetainedArgo.Name+"@"+s.Workload || a != e.RetainedArgo.Name+"@"+s.Enrollment {
+	var w, a, format string
+	var caps []string
+	if strictjson.Decode(d.Config, &cfg) != nil || len(cfg) != 4 || !cfg.Read("format", &format) || format != "perfeng.release.v2" || !cfg.Read("targetCapabilities", &caps) ||
+		!cfg.Read("workload", &w) || !cfg.Read("enrollment", &a) || w != e.RetainedArgo.Name+"@"+s.Workload || a != e.RetainedArgo.Name+"@"+s.Enrollment {
 		return refused
+	}
+	for _, capability := range caps {
+		if capability == "" {
+			return refused
+		}
 	}
 	for i, id := range []string{s.Workload, s.Enrollment} {
 		if _, err := x.Objects[i+2].graph(ctx, id, emptyType, tarType, oci.Inventory{}); err != nil {

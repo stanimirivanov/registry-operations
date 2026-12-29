@@ -1,0 +1,4 @@
+[
+ {"phase":"retained","actor":"operations","package":"registry-qualification-a-retained/argo","visibility":"private","tag":"fixture-76-1","resolved":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","reader":"packages-read","observed":"argo fixture-76-1\n","run":76,"attempt":1},
+ {"phase":"retained","actor":"operations","package":"registry-qualification-a-retained/releases","visibility":"private","tag":"fixture-76-1","resolved":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","reader":"packages-read","observed":"releases fixture-76-1\n","run":76,"attempt":1}
+]

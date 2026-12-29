@@ -18,9 +18,10 @@ import (
 const module = "github.com/stanimirivanov/registry-operations/"
 
 var required = map[string][]string{
-	"internal/promotion":  {"TestRecordedGraph", "TestSecondPlatform", "TestOfflineCosign/verify-signature", "TestOfflineCosign/verify-issuer", "TestOfflineCosign/verify-identity", "TestOfflineResume", "TestOfflineHolds"},
-	"internal/strictjson": {"TestDocumentEncoding"},
-	"internal/ociread":    {"TestReadBudget", "TestBoundedCommand"},
+	"cmd/registry-qualification": {"TestInstalledReplay/alias", "TestInstalledReplay/delete", "TestInstalledReplay/provision", "TestInstalledReplay/bootstrap"},
+	"internal/promotion":         {"TestRecordedGraph", "TestSecondPlatform", "TestOfflineCosign/verify-signature", "TestOfflineCosign/verify-issuer", "TestOfflineCosign/verify-identity", "TestOfflineResume", "TestOfflineHolds"},
+	"internal/strictjson":        {"TestDocumentEncoding"},
+	"internal/ociread":           {"TestReadBudget", "TestBoundedCommand"},
 	"internal/retained": {
 		"TestCompletedRead", "TestDeadlineAndReaping/false", "TestDeadlineAndReaping/true",
 		"TestRetainedLayouts/oversize", "TestRetainedLayouts/repeat", "TestUnreviewedSelection", "TestRetainedLayouts/invalid-utf8",
