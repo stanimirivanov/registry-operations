@@ -5,6 +5,8 @@ import (
 	"regexp"
 )
 
+// Version describes one active package digest and its assigned tags. An empty
+// slice denotes an untagged version. A nil slice indicates missing evidence.
 type Version struct {
 	Digest string
 	Tags   []string
@@ -12,7 +14,9 @@ type Version struct {
 
 var digestPattern = regexp.MustCompile("^sha256:[0-9a-f]{64}$")
 
-// ValidateVersions checks all active versions, including untagged ones.
+// ValidateVersions borrows rows and the digest-to-tag mapping for one package.
+// It rejects duplicate or unknown digests and unexpected tags. The caller checks
+// that every required historical version is present.
 func ValidateVersions(rows []Version, allowed map[string]string) error {
 	seen := make(map[string]bool, len(rows))
 	for _, row := range rows {

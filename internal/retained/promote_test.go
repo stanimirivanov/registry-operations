@@ -19,6 +19,14 @@ import (
 // Reviewed destination from the qualification fixture, independent of the writer.
 const reviewedDestination = "ghcr.io/stanimirivanov/registry-qualification-a-retained"
 
+// Wire identities from the reviewed private qualification fixture at 31ac40b.
+const (
+	fixtureManifest = "application/vnd.oci.image.manifest.v1+json"
+	fixtureBundle   = "application/vnd.dev.sigstore.bundle.v0.3+json"
+	fixtureEmpty    = "application/vnd.oci.empty.v1+json"
+	fixtureLayer    = "application/vnd.oci.image.layer.v1.tar+gzip"
+)
+
 // The selection test puts this binary on PATH as an ORAS invocation witness.
 func TestMain(m *testing.M) {
 	if filepath.Base(os.Args[0]) == "oras" {
@@ -83,7 +91,7 @@ func TestRetainedLayouts(t *testing.T) {
 	}
 }
 func retainedCases(t *testing.T, layout string) {
-	for _, mode := range []string{"repeat", "manifest-fields", "invalid-utf8", "dsse", "subject", "materials", "signer", "missing-layer", "interruption-conflict", "oversize"} {
+	for _, mode := range []string{"repeat", "proof-media", "manifest-fields", "invalid-utf8", "dsse", "subject", "materials", "signer", "missing-layer", "interruption-conflict", "oversize"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
 			s := Layouts{t.TempDir(), t.TempDir()}
@@ -119,20 +127,20 @@ func retainedCases(t *testing.T, layout string) {
 				return object{"size": len(b), "mediaType": media, "digest": "sha256:" + h}
 			}
 			manifest := func(pkg string, m object) object {
-				m["mediaType"] = manifestType
+				m["mediaType"] = fixtureManifest
 				m["schemaVersion"] = 2
-				d := put(pkg, manifestType, wire(m))
+				d := put(pkg, fixtureManifest, wire(m))
 				indices[pkg] = append(indices[pkg], d)
 				write(filepath.Join(s.Source, pkg, "index.json"), wire(object{"schemaVersion": 2, "manifests": indices[pkg]}))
 				return d
 			}
-			empty := func(pkg string) object { return put(pkg, "application/vnd.oci.empty.v1+json", []byte("{}")) }
+			empty := func(pkg string) object { return put(pkg, fixtureEmpty, []byte("{}")) }
 			refs := map[string]string{}
 			for _, role := range []string{"enrollment", "workload"} {
-				d := manifest("argo", object{"config": empty("argo"), "layers": []object{put("argo", "text/plain", []byte(role))}})
+				d := manifest("argo", object{"config": empty("argo"), "layers": []object{put("argo", fixtureLayer, []byte(role))}})
 				refs[role] = reviewedDestination + "/argo@" + value(d)
 			}
-			installer := manifest("releases", object{"config": put("releases", "application/json", wire(refs)), "layers": []object{put("releases", "text/plain", []byte("installer"))}})
+			installer := manifest("releases", object{"config": put("releases", "application/vnd.perfeng.release.config.v2+json", wire(refs)), "layers": []object{put("releases", fixtureLayer, []byte("installer"))}})
 			selected := value(installer)
 			stmt := wire(object{"subject": []object{{"name": reviewedDestination + "/releases", "digest": object{"sha256": selected[7:]}}}})
 			if layout != "" {
@@ -143,7 +151,7 @@ func retainedCases(t *testing.T, layout string) {
 				if err != nil || digest(raw) != selected {
 					t.Fatal("producer descriptor differs from receipt")
 				}
-				installer = object{"mediaType": manifestType, "digest": selected, "size": len(raw)}
+				installer = object{"mediaType": fixtureManifest, "digest": selected, "size": len(raw)}
 				indices["releases"] = append(indices["releases"], installer)
 			}
 			payload := stmt
@@ -151,12 +159,12 @@ func retainedCases(t *testing.T, layout string) {
 				payload = []byte(`{"wrong":"materials"}`)
 			}
 			bundle := wire(object{"dsseEnvelope": object{"payloadType": "application/vnd.in-toto+json", "payload": base64.StdEncoding.EncodeToString(payload)}, "verificationMaterial": object{"tlogEntries": []object{{"inclusionProof": object{"checkpoint": object{"envelope": "test"}}}}}})
-			layer := put("releases", bundleType, bundle)
+			layer := put("releases", fixtureBundle, bundle)
 			subject := installer
 			if mode == "subject" {
 				subject = empty("releases")
 			}
-			proof := value(manifest("releases", object{"artifactType": bundleType, "subject": subject, "config": empty("releases"), "layers": []object{layer}}))
+			proof := value(manifest("releases", object{"artifactType": fixtureBundle, "subject": subject, "config": empty("releases"), "layers": []object{layer}}))
 			refs["installer"] = reviewedDestination + "/releases@" + selected
 			refs["provenance"] = reviewedDestination + "/releases@" + proof
 			r := Receipt{selected, stmt}
@@ -185,6 +193,44 @@ func retainedCases(t *testing.T, layout string) {
 				return strings.Fields(string(b))
 			}
 			switch mode {
+			case "proof-media":
+				for _, field := range []string{"manifest", "artifact", "subject", "config", "layer"} {
+					t.Run(field, func(t *testing.T) {
+						// Change only the selected media type while preserving all blob bytes.
+						var changed object
+						raw, err := os.ReadFile(filepath.Join(s.Source, "releases", "blobs", "sha256", proof[7:]))
+						if err != nil {
+							t.Fatal(err)
+						}
+						if err = json.Unmarshal(raw, &changed); err != nil {
+							t.Fatal(err)
+						}
+						const other = "application/octet-stream"
+						switch field {
+						case "manifest":
+							changed["mediaType"] = other
+						case "artifact":
+							changed["artifactType"] = other
+						case "subject", "config":
+							changed[field].(map[string]any)["mediaType"] = other
+						case "layer":
+							changed["layers"].([]any)[0].(map[string]any)["mediaType"] = other
+						}
+						bad := put("releases", fixtureManifest, wire(changed))
+						roots := append(indices["releases"], bad)
+						write(filepath.Join(s.Source, "releases", "index.json"), wire(object{"schemaVersion": 2, "manifests": roots}))
+						_, err = promote(ctx, s, selected, value(bad), r,
+							func([]byte, []byte) error { t.Fatal("unexpected verifier"); return nil },
+							func(context.Context, string, string, string, string) error { t.Fatal("unexpected copy"); return nil })
+						if err == nil || !strings.Contains(err.Error(), "proof does not bind") {
+							t.Fatalf("expected proof binding refusal: %v", err)
+						}
+					})
+				}
+				got, err := run(copyRoot)
+				if err != nil || !reflect.DeepEqual(got, refs) {
+					t.Fatalf("restored proof: %v", err)
+				}
 			case "manifest-fields":
 				for _, key := range []string{"config", "digest"} {
 					t.Run(key, func(t *testing.T) {
@@ -194,7 +240,7 @@ func retainedCases(t *testing.T, layout string) {
 						if bytes.Equal(modified, installerBytes) {
 							t.Fatal("missing installer field")
 						}
-						bad := put("releases", manifestType, modified)
+						bad := put("releases", fixtureManifest, modified)
 						roots := append(indices["releases"], bad)
 						write(filepath.Join(s.Source, "releases", "index.json"), wire(object{"schemaVersion": 2, "manifests": roots}))
 						receipt := r
@@ -218,8 +264,8 @@ func retainedCases(t *testing.T, layout string) {
 				if bytes.Equal(bundle, badBundle) {
 					t.Fatal("missing fixture checkpoint")
 				}
-				badLayer := put("releases", bundleType, badBundle)
-				badProof := value(manifest("releases", object{"artifactType": bundleType, "subject": installer, "config": empty("releases"), "layers": []object{badLayer}}))
+				badLayer := put("releases", fixtureBundle, badBundle)
+				badProof := value(manifest("releases", object{"artifactType": fixtureBundle, "subject": installer, "config": empty("releases"), "layers": []object{badLayer}}))
 				_, err := promote(ctx, s, selected, badProof, r, func([]byte, []byte) error { t.Fatal("malformed UTF-8 reached verifier"); return nil }, func(context.Context, string, string, string, string) error {
 					t.Fatal("malformed UTF-8 reached copy")
 					return nil
@@ -247,8 +293,8 @@ func retainedCases(t *testing.T, layout string) {
 							if !json.Valid([]byte(raw)) {
 								t.Fatal("invalid fixture")
 							}
-							badLayer := put("releases", bundleType, []byte(raw))
-							badProof := value(manifest("releases", object{"artifactType": bundleType, "subject": installer, "config": empty("releases"), "layers": []object{badLayer}}))
+							badLayer := put("releases", fixtureBundle, []byte(raw))
+							badProof := value(manifest("releases", object{"artifactType": fixtureBundle, "subject": installer, "config": empty("releases"), "layers": []object{badLayer}}))
 							_, err := promote(ctx, s, selected, badProof, r, func([]byte, []byte) error { t.Fatal("ambiguous proof reached verifier"); return nil }, func(context.Context, string, string, string, string) error {
 								t.Fatal("ambiguous proof reached copy")
 								return nil

@@ -7,7 +7,8 @@ import (
 )
 
 // UnmarshalJSON keeps OCI field selection identical during preview, preparation
-// and retained readback. The original wire bytes remain the digest input.
+// and retained readback. It borrows raw, assigning m only on success. The original
+// wire bytes remain the digest input.
 func (m *Manifest) UnmarshalJSON(raw []byte) error {
 	var fields strictjson.Fields
 	if err := strictjson.Decode(raw, &fields); err != nil {
@@ -26,6 +27,8 @@ func (m *Manifest) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
+// UnmarshalJSON reads digest, size and optional mediaType with exact key names.
+// It ignores extensions, borrows raw for the call and assigns d only on success.
 func (d *Descriptor) UnmarshalJSON(raw []byte) error {
 	var fields strictjson.Fields
 	if err := strictjson.Decode(raw, &fields); err != nil {

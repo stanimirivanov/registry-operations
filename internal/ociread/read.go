@@ -8,8 +8,12 @@ import (
 	"os/exec"
 )
 
+// Limit is the maximum byte budget for one rehearsal object.
 const Limit = 4 << 20
 
+// Read borrows r and returns caller-owned bytes through EOF, up to n bytes.
+// It may consume one extra byte to detect overflow. Invalid budgets, read
+// failures and overflow return nil bytes. The caller retains responsibility for closing r.
 func Read(r io.Reader, n int) ([]byte, error) {
 	if n < 0 || n > Limit {
 		return nil, errors.New("invalid OCI size")
@@ -24,7 +28,11 @@ func Read(r io.Reader, n int) ([]byte, error) {
 	return b, nil
 }
 
-// Command requires a command created with the caller's context.
+// Command takes an unstarted command constructed with ctx and captures at most
+// n bytes of stdout. It waits for the direct child after a successful start,
+// killing it on read failure or overflow. Cancellation depends on the command.
+// Success returns caller-owned bytes. Errors return no partial output. The caller
+// must discard cmd after the call.
 func Command(ctx context.Context, cmd *exec.Cmd, n int) ([]byte, error) {
 	if n < 0 || n > Limit {
 		return nil, errors.New("invalid OCI size")

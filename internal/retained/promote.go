@@ -1,3 +1,4 @@
+// Package retained rehearses private promotion and readback between local OCI layouts.
 package retained
 
 import (

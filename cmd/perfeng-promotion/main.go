@@ -1,3 +1,4 @@
+// Command perfeng-promotion previews a receipt-bound checkout from a local OCI layout.
 package main
 
 import (

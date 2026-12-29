@@ -24,6 +24,7 @@ var required = map[string][]string{
 		"TestCompletedRead", "TestDeadlineAndReaping/false", "TestDeadlineAndReaping/true",
 		"TestRetainedLayouts/oversize", "TestRetainedLayouts/repeat", "TestUnreviewedSelection", "TestRetainedLayouts/invalid-utf8",
 		"TestRetainedLayouts/manifest-fields/config", "TestRetainedLayouts/manifest-fields/digest",
+		"TestRetainedLayouts/proof-media/manifest", "TestRetainedLayouts/proof-media/artifact", "TestRetainedLayouts/proof-media/subject", "TestRetainedLayouts/proof-media/config", "TestRetainedLayouts/proof-media/layer",
 		"TestRetainedLayouts/subject", "TestRetainedLayouts/materials", "TestRetainedLayouts/signer",
 		"TestRetainedLayouts/dsse/envelope", "TestRetainedLayouts/dsse/payload", "TestRetainedLayouts/dsse/type",
 		"TestRetainedLayouts/missing-layer", "TestRetainedLayouts/interruption-conflict",
@@ -31,6 +32,7 @@ var required = map[string][]string{
 	},
 	"cmd/perfeng-promotion": {"TestPreviewRefusals/C01", "TestPreviewRefusals/C02", "TestFrozenPromotion/U14", "TestFrozenPromotion/U15", "TestFrozenPromotion/reviewed_IDs_remain_frozen"},
 	"internal/checkout": {
+		"TestReviewedCheckoutIdentity",
 		"TestArgoConfigJSON/enrollment", "TestArgoConfigJSON/workload",
 		"TestArgoConfigJSON/enrollment/malformed", "TestArgoConfigJSON/enrollment/duplicate",
 		"TestArgoConfigJSON/workload/malformed", "TestArgoConfigJSON/workload/duplicate",

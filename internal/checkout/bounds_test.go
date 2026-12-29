@@ -10,7 +10,7 @@ import (
 func TestLayoutReadLimit(t *testing.T) {
 	s, _ := setup(t, stage)
 	d := descriptor("text/plain", []byte("data"))
-	path := filepath.Join(s.path(argo), "blobs", "sha256", d.Digest[7:])
+	path := filepath.Join(s.path(fixtureArgo), "blobs", "sha256", d.Digest[7:])
 	for _, tc := range []struct {
 		name, data string
 		valid      bool
@@ -21,7 +21,7 @@ func TestLayoutReadLimit(t *testing.T) {
 			if err := os.WriteFile(path, []byte(tc.data), 0600); err != nil {
 				t.Fatal(err)
 			}
-			b, err := s.read(t.Context(), argo, d)
+			b, err := s.read(t.Context(), fixtureArgo, d)
 			if tc.valid {
 				if err != nil || !bytes.Equal(b, []byte("data")) {
 					t.Fatal(err)

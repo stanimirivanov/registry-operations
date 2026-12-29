@@ -24,6 +24,7 @@ func readCommand(ctx context.Context, n int, program string, args ...string) ([]
 }
 
 // Layouts names the two local package pairs used by the offline rehearsal.
+// The caller supplies and cleans up the source and writable destination directories.
 type Layouts struct{ Source, Destination string }
 
 func (s Layouts) path(retained bool, pkg string) string {

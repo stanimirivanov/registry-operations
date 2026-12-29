@@ -9,7 +9,9 @@ import (
 	"github.com/stanimirivanov/registry-operations/internal/ociread"
 )
 
-// CopyBlob stages immutable content and verifies the returned bytes by digest.
+// CopyBlob borrows data and options to push a blob with ORAS and compare its
+// digest-addressed readback byte for byte. The caller supplies a trusted endpoint
+// and transport options. A failed push or readback may leave the blob stored.
 func CopyBlob(ctx context.Context, endpoint string, data []byte, options ...string) error {
 	if len(data) > ociread.Limit {
 		return fmt.Errorf("blob exceeds fixture budget")

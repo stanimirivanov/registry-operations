@@ -34,7 +34,7 @@ func (s loopback) catalog(ctx context.Context, pkg string) (inventory, error) {
 	if err != nil {
 		return inventory{}, err
 	}
-	inv := inventory{id: map[string]string{argo: "1", releases: "2"}[pkg], visibility: "private"}
+	inv := inventory{id: map[string]string{fixtureArgo: "1", fixtureReleases: "2"}[pkg], visibility: "private"}
 	for tag, digest := range tags {
 		inv.rows = append(inv.rows, Version{digest, []string{tag}})
 	}
@@ -67,7 +67,7 @@ func TestRegistryReferrer(t *testing.T) {
 	if err = json.Unmarshal(config, &refs); err != nil {
 		t.Fatal(err)
 	}
-	for _, item := range []struct{ pkg, role, digest string }{{argo, "enrollment", strings.TrimPrefix(refs["enrollment"], argo+"@")}, {releases, "installer", in.installer}} {
+	for _, item := range []struct{ pkg, role, digest string }{{fixtureArgo, "enrollment", strings.TrimPrefix(refs["enrollment"], fixtureArgo+"@")}, {fixtureReleases, "installer", in.installer}} {
 		tag := strings.ReplaceAll(in.installer, ":", "-") + "-" + item.role
 		cmd := exec.CommandContext(ctx, "oras", "cp", "--from-oci-layout", "--to-plain-http", in.layout+"@"+item.digest, s.path(item.pkg)+":"+tag)
 		if out, err := cmd.CombinedOutput(); err != nil {
@@ -75,20 +75,28 @@ func TestRegistryReferrer(t *testing.T) {
 		}
 	}
 	got, err := publish(ctx, in, s, stage)
-	if err != nil || len(got.Copied) != 2 || got.Packages[argo] != 5 || got.Packages[releases] != 6 {
+	if err != nil || len(got.Copied) != 2 || got.Packages[fixtureArgo] != 5 || got.Packages[fixtureReleases] != 6 {
 		t.Fatalf("registry staging: %+v %v", got, err)
 	}
 	got, err = publish(ctx, in, s, stage)
 	if err != nil || len(got.Copied) != 0 {
 		t.Fatal("registry retry", got, err)
 	}
-	proof, err := exec.CommandContext(ctx, "oras", "manifest", "fetch", "--plain-http", "--output", "-", s.path(releases)+"@"+in.manifest).Output()
+	proof, err := exec.CommandContext(ctx, "oras", "manifest", "fetch", "--plain-http", "--output", "-", s.path(fixtureReleases)+"@"+in.manifest).Output()
 	if err != nil {
 		t.Fatal(err)
 	}
 	var m Manifest
-	want := Descriptor{manifestType, in.installer, len(raw)}
-	if err = json.Unmarshal(proof, &m); err != nil || m.Subject == nil || *m.Subject != want || len(m.Layers) != 1 || m.Layers[0].Digest != in.proof || fmt.Sprintf("sha256:%x", sha256.Sum256(proof)) != in.manifest {
+	want := Descriptor{fixtureManifest, in.installer, len(raw)}
+	if err = json.Unmarshal(proof, &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.MediaType != fixtureManifest || m.ArtifactType != fixtureBundle || m.Config.MediaType != "application/vnd.oci.empty.v1+json" {
+		t.Fatal("stored proof media types")
+	}
+	if m.Subject == nil || *m.Subject != want || len(m.Layers) != 1 ||
+		m.Layers[0].MediaType != fixtureBundle || m.Layers[0].Digest != in.proof ||
+		fmt.Sprintf("sha256:%x", sha256.Sum256(proof)) != in.manifest {
 		t.Fatal("stored proof binding", err)
 	}
 }

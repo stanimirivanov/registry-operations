@@ -1,3 +1,4 @@
+// Package checkout validates receipt-bound OCI graphs and rehearses checkout copies.
 package checkout
 
 import (
@@ -14,14 +15,18 @@ import (
 )
 
 const (
-	Installer    = "sha256:ebf9d514baea58e4ff5f0d28ca627d3bedebc07a06bf9a751f78e6912ac4a518"
-	Proof        = "sha256:a07a17887b223f55ee3ba72cb8164bccaa64ed56c4338c19d3462843cee3d91e"
+	// Installer is the reviewed checkout installer manifest digest.
+	Installer = "sha256:ebf9d514baea58e4ff5f0d28ca627d3bedebc07a06bf9a751f78e6912ac4a518"
+	// Proof is the digest of the raw bundle accepted by PreviewCheckout.
+	Proof = "sha256:a07a17887b223f55ee3ba72cb8164bccaa64ed56c4338c19d3462843cee3d91e"
+	// Package is the approved parent of the Argo and releases repositories.
 	Package      = "ghcr.io/stanimirivanov/perfeng-deploy"
 	manifestType = "application/vnd.oci.image.manifest.v1+json"
 	bundleType   = "application/vnd.dev.sigstore.bundle.v0.3+json"
 )
 
 // Descriptor identifies an OCI object by media type, content digest and byte size.
+// Its three fields omit optional OCI metadata. Preserve the source bytes for copying.
 type Descriptor struct {
 	MediaType string `json:"mediaType"`
 	Digest    string `json:"digest"`

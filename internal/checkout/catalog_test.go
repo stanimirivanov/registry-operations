@@ -25,7 +25,7 @@ func TestCatalogPages(t *testing.T) {
 				}
 				return []byte(`[[{"name":"a","metadata":{"container":{"tags":["a"]}}}],[{"name":"b","metadata":{"container":{"tags":[]}}}]]`), 0
 			}
-			got, err := catalog(argo, get)
+			got, err := catalog(fixtureArgo, get)
 			if count == 3 {
 				if err == nil || !strings.Contains(err.Error(), "inventory") {
 					t.Fatal("accepted incomplete inventory", err)
@@ -44,7 +44,7 @@ func TestCatalogHTTP(t *testing.T) {
 	for _, status := range []int{404, 403, 500} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
 			calls := 0
-			got, err := catalog(argo, func(args ...string) ([]byte, int) {
+			got, err := catalog(fixtureArgo, func(args ...string) ([]byte, int) {
 				calls++
 				return []byte(fmt.Sprintf("HTTP/2.0 %d Error\n\n{}", status)), 1
 			})
@@ -59,7 +59,7 @@ func TestCatalogCanonicalFields(t *testing.T) {
 	const meta = `{"id":1,"name":"perfeng-deploy/argo","visibility":"private","owner":{"login":"stanimirivanov","avatar_url":"extension"},"package_type":"container","version_count":1,"extra":{"ID":7}}`
 	const pages = `[[{"name":"digest","metadata":{"container":{"tags":["ok"],"extension":1},"other":2},"id":3}]]`
 	read := func(metadata, versions string) (inventory, error) {
-		return catalog(argo, func(args ...string) ([]byte, int) {
+		return catalog(fixtureArgo, func(args ...string) ([]byte, int) {
 			if args[1] == "--include" {
 				return []byte("HTTP/2.0 200 OK\r\n\r\n" + metadata), 0
 			}

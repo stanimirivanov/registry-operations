@@ -47,11 +47,11 @@ func TestManifestWireNames(t *testing.T) {
 		}
 		candidate := in
 		candidate.installer = "sha256:" + hash
-		_, _, proof := producerProof(Descriptor{manifestType, candidate.installer, len(doc)}, empty, in.bundle)
+		_, _, proof := producerProof(Descriptor{fixtureManifest, candidate.installer, len(doc)}, empty, in.bundle)
 		candidate.manifest = proof.Digest
 		return candidate
 	}
-	canonical := fmt.Sprintf(`{"schemaVersion":2,"mediaType":%q,"artifactType":"fixture","config":%s,"layers":[%s],"subject":%s,"annotations":{"CONFIG":"extension"}}`, manifestType, original.Config, original.Layers[0], original.Config)
+	canonical := fmt.Sprintf(`{"schemaVersion":2,"mediaType":%q,"artifactType":"fixture","config":%s,"layers":[%s],"subject":%s,"annotations":{"CONFIG":"extension"}}`, fixtureManifest, original.Config, original.Layers[0], original.Config)
 	exercise := func(t *testing.T, document string) {
 		t.Helper()
 		if !json.Valid([]byte(document)) {

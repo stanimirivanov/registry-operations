@@ -16,10 +16,10 @@ func historical(t *testing.T) map[string][]Version {
 	rows := map[string][]Version{}
 	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
 		fields := strings.Fields(line)
-		pkg := Package + "/" + fields[0]
+		pkg := fixturePackage + "/" + fields[0]
 		rows[pkg] = append(rows[pkg], Version{fields[2], []string{fields[1]}})
 	}
-	if len(rows) != 2 || len(rows[argo]) != 6 || len(rows[releases]) != 6 {
+	if len(rows) != 2 || len(rows[fixtureArgo]) != 6 || len(rows[fixtureReleases]) != 6 {
 		t.Fatal("expected six prior bindings in each package")
 	}
 	return rows
