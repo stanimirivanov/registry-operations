@@ -34,6 +34,12 @@ jobs:
           go-version: "1.27.3"
           cache: false
       - uses: ./.github/actions/install-oras
+      - name: Stage the reviewed SDK against go.sum
+        env:
+          GOWORK: "off"
+          GOTOOLCHAIN: local
+          GOPROXY: direct
+        run: go mod download github.com/stanimirivanov/deployment-primitives@v0.0.0-20261229113222-3dfaff71c1a6
       - name: Verify the Go module and installed CLI
         env:
           GOWORK: "off"
