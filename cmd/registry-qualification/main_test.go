@@ -45,6 +45,10 @@ func TestInstalledReplay(t *testing.T) {
 			case "provision":
 				run(bytes.Replace(b, []byte(`"attempt":1`), []byte(`"attempt":2`), 1), false)
 			case "bootstrap":
+				grant := []byte(`[{"phase":"grant-test","actor":"operations","package":"registry-qualification-a-bootstrap/visibility","visibility":"public","tag":"fixture-76-1","resolved":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","reader":"packages-read","observed":"visibility fixture-76-1\n","run":76,"attempt":1}]`)
+				run(grant, true)
+				run(bytes.Replace(grant, []byte("grant-test"), []byte("retained"), 1), false)
+				run(bytes.Replace(b, bytes.Repeat([]byte("b"), 64), bytes.Repeat([]byte("a"), 64), 1), false)
 				run(bytes.Replace(b, []byte("private"), []byte("public"), 1), false)
 			}
 			run(b, true)

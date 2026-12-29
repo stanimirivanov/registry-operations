@@ -81,7 +81,7 @@ func bootstrap(rows []event) bool {
 	} else if first.Phase != "retained" {
 		return false
 	}
-	if len(rows) != len(kinds) {
+	if len(rows) != len(kinds) || len(rows) == 2 && rows[0].Resolved == rows[1].Resolved {
 		return false
 	}
 	for i, kind := range kinds {
