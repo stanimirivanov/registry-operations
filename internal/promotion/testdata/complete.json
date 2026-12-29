@@ -1,0 +1,76 @@
+{
+  "version": "promotion-result/v1",
+  "requestID": "sha256:38ea94e15dd97b02a5a05a0d8f5a65e5cda23154230cadbc0e092559baf144b4",
+  "request":
+  {
+    "enrollment": {
+      "version": "perfeng-private/v1",
+      "revision": "31ac40bbd52d35bd8d615217fddfb74730c31234",
+      "project": "perfeng",
+      "channel": "qualification",
+      "publisher": "stanimirivanov/perfeng-deploy",
+      "builder": "https://github.com/stanimirivanov/perfeng-deploy/.github/workflows/qualify-candidate.yml@refs/heads/main",
+      "issuer": "https://token.actions.githubusercontent.com",
+      "fixture": "sha256:4315ad53e499a905305679ec833c4dc9e42ad54ceec756a57fdd8737a24d56a1",
+      "policy": "perfeng-qualification/v1",
+      "candidateReleases": {"name": "ghcr.io/stanimirivanov/registry-qualification-a/releases", "id": 101, "visibility": "private"},
+      "candidateArgo": {"name": "ghcr.io/stanimirivanov/registry-qualification-a/argo", "id": 102, "visibility": "private"},
+      "retainedReleases": {"name": "ghcr.io/stanimirivanov/registry-qualification-a-retained/releases", "id": 201, "visibility": "private"},
+      "retainedArgo": {"name": "ghcr.io/stanimirivanov/registry-qualification-a-retained/argo", "id": 202, "visibility": "private"}
+    },
+    "selection": {
+      "descriptor": "sha256:0e12d0177a9f12771fdc702fafe5357c8fd1032c5859fbd45536bf7e942e0d43",
+      "proof": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "workload": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "enrollment": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "inventory": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+    }
+  },
+  "attempts": [
+    {
+      "run": 71, "attempt": 1, "actor": "offline-writer", "time": "2026-12-28T10:00:00Z",
+      "operationsRevision": "1111111111111111111111111111111111111111",
+      "copied": ["workload"], "reused": [], "failed": ["enrollment"]
+    },
+    {
+      "run": 71, "attempt": 2, "actor": "offline-writer", "time": "2026-12-28T10:02:00Z",
+      "operationsRevision": "1111111111111111111111111111111111111111",
+      "copied": ["enrollment", "installer", "provenance"], "reused": ["workload"], "failed": []
+    },
+    {
+      "run": 72, "attempt": 1, "actor": "offline-reader", "time": "2026-12-28T11:00:00Z",
+      "operationsRevision": "2222222222222222222222222222222222222222",
+      "copied": [], "reused": ["installer", "provenance", "workload", "enrollment"], "failed": []
+    }
+  ],
+  "completion": {
+    "original": {"run": 71, "attempt": 2},
+    "readback": {
+      "run": 71, "attempt": 2, "actor": "offline-writer", "time": "2026-12-28T10:03:00Z",
+      "operationsRevision": "1111111111111111111111111111111111111111",
+      "evidence": "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+    },
+    "mappings": [
+      {
+        "role": "installer",
+        "source": "ghcr.io/stanimirivanov/registry-qualification-a/releases@sha256:0e12d0177a9f12771fdc702fafe5357c8fd1032c5859fbd45536bf7e942e0d43",
+        "retained": "ghcr.io/stanimirivanov/registry-qualification-a-retained/releases@sha256:0e12d0177a9f12771fdc702fafe5357c8fd1032c5859fbd45536bf7e942e0d43"
+      },
+      {
+        "role": "provenance",
+        "source": "ghcr.io/stanimirivanov/registry-qualification-a/releases@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "retained": "ghcr.io/stanimirivanov/registry-qualification-a-retained/releases@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      {
+        "role": "workload",
+        "source": "ghcr.io/stanimirivanov/registry-qualification-a/argo@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "retained": "ghcr.io/stanimirivanov/registry-qualification-a-retained/argo@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      {
+        "role": "enrollment",
+        "source": "ghcr.io/stanimirivanov/registry-qualification-a/argo@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "retained": "ghcr.io/stanimirivanov/registry-qualification-a-retained/argo@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      }
+    ]
+  }
+}
