@@ -53,6 +53,20 @@ run 71, attempt 2. If only later readback survives, use `original: null`
 and preserve any known history. Empty actor or time strings on an attempt
 mean unknown. Readback requires its own identity, revision, time and evidence.
 
+V1 accepts valid RFC 3339 calendar dates and 24-hour times in
+`YYYY-MM-DDTHH:MM:SS` form, optionally followed by a period and one to
+nine fractional digits. Seconds range from 00 to 59. A final uppercase
+`Z` or signed offset with hours 00 through 23 and minutes 00 through 59
+is required. For example, `2026-12-28T12:03:00.1+02:00` and
+`2026-12-28T10:03:00.100000000Z` represent the same instant.
+The reader preserves the supplied text and rejects excess precision.
+
+Within each run, known starts must follow attempt number order, allowing
+equal instants. Readback falls after or at its own start and no later than
+subsequent starts in its run. Every known start through the original in
+the original run must also be at or before readback, even if its own start
+is missing. Run numbers alone imply no ordering across runs.
+
 The receiver must independently check the expected mapping and retained
 bytes. Only the retained D and P enter administrative acquisition. Check W
 and E against the descriptor. [Independent approval](https://github.com/stanimirivanov/registry-operations/issues/13),

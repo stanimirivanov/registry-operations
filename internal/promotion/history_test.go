@@ -146,3 +146,117 @@ func TestRetryAfterReadback(t *testing.T) {
 		}
 	}
 }
+
+func TestReadbackBoundsOriginalRunAcrossUnknownStart(t *testing.T) {
+	// The original completion remains 71/2, but only 71/1 has a known start.
+	partial := bytes.Replace(example, []byte("2026-12-28T10:02:00Z"), nil, 1)
+	otherRun := bytes.Replace(partial, []byte(`"readback": {
+      "run": 71`), []byte(`"readback": {
+      "run": 73`), 1)
+	withStart := func(start string) []byte {
+		return bytes.Replace(otherRun, []byte("10:00:00Z"), []byte(start), 1)
+	}
+	for _, start := range []string{"10:00:00Z", "10:03:00Z", "12:03:00+02:00"} {
+		result, err := resolveSigned(t, withStart(start))
+		original, known := result.Original()
+		if err != nil || !known || original.Time != "" || result.Readback().Run != 73 {
+			t.Fatalf("valid earlier start %s: %v", start, err)
+		}
+	}
+	refuseRecord(t, withStart("10:04:00Z"))
+	refuseRecord(t, withStart("12:03:00.000000001+02:00"))
+
+	// Attempt 3 follows the original, so the readback in run 73 cannot bound it.
+	retry := bytes.Replace(otherRun, []byte(`"run": 72, "attempt": 1`), []byte(`"run": 71, "attempt": 3`), 1)
+	if _, err := resolveSigned(t, retry); err != nil {
+		t.Fatal("later retry rejected", err)
+	}
+}
+
+func TestTimestampProfile(t *testing.T) {
+	const start = "2026-12-28T10:02:00Z"
+	const read = "2026-12-28T10:03:00Z"
+	times := func(a, b string) []byte {
+		data := bytes.Replace(example, []byte(read), []byte(b), 1)
+		return bytes.Replace(data, []byte(start), []byte(a), 1)
+	}
+	t.Run("subnanosecond inversion", func(t *testing.T) {
+		refuseRecord(t, times("2026-12-28T10:03:00.0000000002Z", "2026-12-28T10:03:00.0000000001Z"))
+	})
+	for name, value := range map[string]string{
+		"ten digits":             "2026-12-28T10:03:00.0000000000Z",
+		"comma":                  "2026-12-28T10:03:00,1Z",
+		"offset hour":            "2026-12-29T10:03:00+24:00",
+		"negative offset hour":   "2026-12-27T10:03:00-24:00",
+		"offset minute":          "2026-12-28T11:03:00+00:60",
+		"negative offset minute": "2026-12-28T09:03:00-00:60",
+		"single hour digit":      "2026-12-28T9:03:00-01:00",
+		"leap second":            "2026-12-28T10:02:60Z",
+		"invalid date":           "2026-02-29T10:03:00Z",
+	} {
+		t.Run(name+"/attempt", func(t *testing.T) { refuseRecord(t, times(value, "2026-12-28T10:03:01Z")) })
+		t.Run(name+"/readback", func(t *testing.T) { refuseRecord(t, times(start, value)) })
+	}
+	for _, pair := range [][2]string{
+		{"2026-12-28T10:03:00.1Z", "2026-12-28T10:03:00.100000000Z"},
+		{"2026-12-28T05:03:00.999999998-05:00", "2026-12-28T12:03:00.999999999+02:00"},
+		{"2026-12-29T10:02:00+23:59", "2026-12-27T10:04:00-23:59"},
+	} {
+		result, err := resolveSigned(t, times(pair[0], pair[1]))
+		original, known := result.Original()
+		if err != nil || !known || original.Time != pair[0] || result.Readback().Time != pair[1] {
+			t.Fatalf("valid timestamps %v: %v", pair, err)
+		}
+	}
+	refuseRecord(t, times("2026-12-28T05:03:00.999999999-05:00", "2026-12-28T12:03:00.999999998+02:00"))
+}
+
+// Enumerate complete timelines first, then hide any subset of the starts.
+// A partial history is possible if at least one complete timeline explains it.
+func TestPartialTimelines(t *testing.T) {
+	retry := bytes.Replace(example, []byte(`"run": 72, "attempt": 1`), []byte(`"run": 71, "attempt": 3`), 1)
+	times := []string{"", "2026-12-28T10:02:59Z", "2026-12-28T10:03:00Z", "2026-12-28T10:03:01Z"}
+	for _, sameRun := range []bool{true, false} {
+		data := retry
+		if !sameRun {
+			data = bytes.Replace(data, []byte(`"readback": {
+      "run": 71`), []byte(`"readback": {
+      "run": 73`), 1)
+		}
+		// Readback at tick 2 must follow the original. Only a readback
+		// in that run must also precede the retry.
+		possible := map[[3]int]bool{}
+		for a := 1; a <= 2; a++ {
+			for b := a; b <= 2; b++ {
+				for c := b; c <= 3; c++ {
+					if sameRun && c < 2 {
+						continue
+					}
+					for mask := 0; mask < 8; mask++ {
+						starts := [3]int{a, b, c}
+						for i := range starts {
+							if mask&(1<<i) != 0 {
+								starts[i] = 0
+							}
+						}
+						possible[starts] = true
+					}
+				}
+			}
+		}
+		for n := 0; n < 64; n++ {
+			starts := [3]int{n / 16, n / 4 % 4, n % 4}
+			payload := data
+			for i, old := range []string{"2026-12-28T10:00:00Z", "2026-12-28T10:02:00Z", "2026-12-28T11:00:00Z"} {
+				payload = bytes.Replace(payload, []byte(old), []byte(times[starts[i]]), 1)
+			}
+			if !possible[starts] {
+				refuseRecord(t, payload)
+				continue
+			}
+			if _, err := resolveSigned(t, payload); err != nil {
+				t.Fatalf("valid starts %v, same run %v: %v", starts, sameRun, err)
+			}
+		}
+	}
+}

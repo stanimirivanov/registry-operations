@@ -16,6 +16,7 @@ type AttemptID struct {
 
 // Observation identifies one Operations event. Attempts may preserve an
 // unknown actor or time as an empty string. Readback requires both.
+// Known times use the v1 RFC 3339 profile with at most nine fractional digits.
 type Observation struct {
 	AttemptID
 	Actor              string `json:"actor"`
@@ -58,9 +59,19 @@ func (r Result) Attempts() []Attempt {
 }
 
 var (
-	revision = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	actor    = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+	revision  = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	actor     = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+	timestamp = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$`)
 )
+
+// Check spelling and offset bounds before Go can truncate fractions or
+// normalize invalid offsets. The time package validates the calendar and clock.
+func parseTimestamp(value string) (time.Time, error) {
+	if !timestamp.MatchString(value) {
+		return time.Time{}, ErrRecord
+	}
+	return time.ParseInLocation(time.RFC3339, value, time.UTC)
+}
 
 func (o Observation) valid() bool {
 	return o.Run != 0 && o.Attempt != 0 && revision.MatchString(o.OperationsRevision) &&
@@ -90,11 +101,15 @@ func (a Attempt) validEffects(mappings [4]Mapping) bool {
 
 func (r record) history(mappings [4]Mapping) (Observation, error) {
 	read := r.Completion.Readback
-	observed, err := time.Parse(time.RFC3339, read.Time)
+	observed, err := parseTimestamp(read.Time)
 	if r.Attempts == nil || err != nil || !read.valid() || read.Actor == "" || !digest.MatchString(read.Evidence) {
 		return Observation{}, ErrRecord
 	}
 	var original Observation
+	origin := r.Completion.Original
+	if origin != nil && origin.Run == read.Run && origin.Attempt > read.Attempt {
+		return Observation{}, ErrRecord
+	}
 	type event struct {
 		AttemptID
 		at time.Time
@@ -106,10 +121,14 @@ func (r record) history(mappings [4]Mapping) (Observation, error) {
 			return Observation{}, ErrRecord
 		}
 		seen[a.AttemptID] = true
-		var started time.Time
 		if a.Time != "" {
-			started, err = time.Parse(time.RFC3339, a.Time)
+			started, err := parseTimestamp(a.Time)
 			if err != nil {
+				return Observation{}, ErrRecord
+			}
+			// Every predecessor of the original also precedes readback,
+			// even across runs or when the original start is unknown.
+			if origin != nil && a.Run == origin.Run && a.Attempt <= origin.Attempt && started.After(observed) {
 				return Observation{}, ErrRecord
 			}
 			timeline = append(timeline, event{a.AttemptID, started})
@@ -118,10 +137,8 @@ func (r record) history(mappings [4]Mapping) (Observation, error) {
 			a.Actor != "" && a.Actor != read.Actor) {
 			return Observation{}, ErrRecord
 		}
-		if id := r.Completion.Original; id != nil && a.AttemptID == *id {
-			if len(a.Copied)+len(a.Reused) != len(mappings) ||
-				a.Run == read.Run && a.Attempt > read.Attempt ||
-				a.Time != "" && started.After(observed) {
+		if origin != nil && a.AttemptID == *origin {
+			if len(a.Copied)+len(a.Reused) != len(mappings) {
 				return Observation{}, ErrRecord
 			}
 			original = a.Observation
@@ -138,7 +155,7 @@ func (r record) history(mappings [4]Mapping) (Observation, error) {
 			return Observation{}, ErrRecord
 		}
 	}
-	if r.Completion.Original != nil && original.Run == 0 {
+	if origin != nil && original.Run == 0 {
 		return Observation{}, ErrRecord
 	}
 	return original, nil
