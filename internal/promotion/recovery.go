@@ -9,19 +9,27 @@ import (
 )
 
 var (
+	// ErrCustody means the lookup or trust root is missing, the evidence is
+	// unavailable or ambiguous, or the signature could not be verified.
 	ErrCustody = errors.New("promotion custody unavailable or untrusted")
-	ErrRecord  = errors.New("incomplete or conflicting promotion result")
+	// ErrRecord indicates oversized, malformed or inconsistent evidence.
+	ErrRecord = errors.New("incomplete or conflicting promotion result")
 )
 
+// SignedRecord carries the exact offline v1 JSON bytes and detached Ed25519
+// signature. Both slices must stay stable until Resolve returns.
 type SignedRecord struct {
 	Payload   []byte
 	Signature []byte
 }
 
-// Lookup returns all records for one exact request. It must report missing
-// or ambiguous custody, never search by tag or choose the latest attempt.
+// Lookup returns all records for one exact request. It must bound its own
+// reads and report uncertainty, never search by tag or choose the latest
+// attempt. A second match suffices to report ambiguity.
 type Lookup func(requestID string) ([]SignedRecord, error)
 
+// Mapping pairs a candidate digest reference with its retained address for
+// one installer, provenance, workload or enrollment role.
 type Mapping struct {
 	Role     string `json:"role"`
 	Source   string `json:"source"`
@@ -53,6 +61,7 @@ func (rec *record) decode(payload []byte) bool {
 
 // Result contains evidence of a past readback. Only a successful Resolve
 // supplies a request ID. The result carries no approval or current grant.
+// Results are safe for concurrent reads. The zero value has no evidence.
 type Result struct {
 	requestID string
 	mappings  [4]Mapping
@@ -61,9 +70,11 @@ type Result struct {
 	readback  Readback
 }
 
-// Mappings returns the authenticated addresses in D, P, W, E order.
+// Mappings returns a copy of the authenticated addresses in D, P, W, E order.
 func (r Result) Mappings() [4]Mapping { return r.mappings }
-func (r Result) RequestID() string    { return r.requestID }
+
+// RequestID identifies the resolved request, or returns "" on a zero Result.
+func (r Result) RequestID() string { return r.requestID }
 
 func (b binding) mappings() [4]Mapping {
 	e, s := b.Enrollment, b.Selection
@@ -80,6 +91,10 @@ func (b binding) mappings() [4]Mapping {
 
 // Resolve authenticates the exact bytes with a key supplied independently
 // of the lookup. Neither candidates nor returned records choose this root.
+// It borrows key, calls lookup synchronously at most once and retains no
+// caller buffers. Concurrent callers must supply concurrency-safe lookups.
+// On failure it returns a zero Result and ErrSelection, ErrCustody or
+// ErrRecord. Backend diagnostics stay private.
 func (r Request) Resolve(key ed25519.PublicKey, lookup Lookup) (Result, error) {
 	if r.id == "" {
 		return Result{}, ErrSelection

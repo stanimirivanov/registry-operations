@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+// AttemptID identifies a numbered attempt within an Operations run.
+// Both numbers start at one.
 type AttemptID struct {
 	Run     uint64 `json:"run"`
 	Attempt uint64 `json:"attempt"`
@@ -20,6 +22,8 @@ type Observation struct {
 	OperationsRevision string `json:"operationsRevision"`
 }
 
+// Attempt lists disjoint role outcomes. An interrupted attempt may lack
+// observations for some roles.
 type Attempt struct {
 	Observation
 	Copied []string `json:"copied"`
@@ -27,6 +31,8 @@ type Attempt struct {
 	Failed []string `json:"failed"`
 }
 
+// Readback identifies the observation supporting the completed mapping
+// and the SHA-256 digest of its evidence.
 type Readback struct {
 	Observation
 	Evidence string `json:"evidence"`
@@ -35,8 +41,11 @@ type Readback struct {
 // Original reports only the explicitly linked completion attempt.
 // Later readback can establish the mapping without identifying that attempt.
 func (r Result) Original() (Observation, bool) { return r.original, r.original.Run != 0 }
-func (r Result) Readback() Readback            { return r.readback }
 
+// Readback returns the recorded verification, or a zero value without evidence.
+func (r Result) Readback() Readback { return r.readback }
+
+// Attempts returns a caller-owned copy of the recorded history in custody order.
 func (r Result) Attempts() []Attempt {
 	history := slices.Clone(r.attempts)
 	for i, a := range history {

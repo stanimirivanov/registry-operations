@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"testing"
@@ -95,6 +96,39 @@ func checkControl(t *testing.T) promotion.Result {
 }
 
 func TestRecoverComplete(t *testing.T) { t.Log(checkControl(t).RequestID()) }
+
+func ExampleRequest_Resolve() {
+	// The reviewed selection and trusted key come from outside custody.
+	request, err := promotion.OfflinePerfeng(selected())
+	if err != nil {
+		panic(err)
+	}
+	key, err := hex.DecodeString(publicKey)
+	if err != nil {
+		panic(err)
+	}
+	sig, err := hex.DecodeString(signature)
+	if err != nil {
+		panic(err)
+	}
+	result, err := request.Resolve(key, func(id string) ([]promotion.SignedRecord, error) {
+		if id != exampleID {
+			return nil, nil
+		}
+		return []promotion.SignedRecord{{Payload: example, Signature: sig}}, nil
+	})
+	if err != nil {
+		panic(err)
+	}
+	for _, mapping := range result.Mappings() {
+		fmt.Println(mapping.Role, mapping.Retained)
+	}
+	// Output:
+	// installer ghcr.io/stanimirivanov/registry-qualification-a-retained/releases@sha256:0e12d0177a9f12771fdc702fafe5357c8fd1032c5859fbd45536bf7e942e0d43
+	// provenance ghcr.io/stanimirivanov/registry-qualification-a-retained/releases@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+	// workload ghcr.io/stanimirivanov/registry-qualification-a-retained/argo@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+	// enrollment ghcr.io/stanimirivanov/registry-qualification-a-retained/argo@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+}
 
 func TestRecoveryAfterClientLoss(t *testing.T) {
 	// Let the first client exit. Neither process inherits more than the test
@@ -243,6 +277,10 @@ func TestRecordIsUnambiguousAndBounded(t *testing.T) {
 		{"duplicate project", `"project":`, `"project":"other","project":`},
 		{"duplicate completion", `"completion":`, `"completion":{},"completion":`},
 		{"duplicate role key", `"role":`, `"role":"invalid","role":`},
+		{"invalid UTF-8", "offline-reader", "offline-\xff"},
+		{"trailing document", "\n}\n", "\n}\n{}"},
+		{"fractional package ID", `"id": 101`, `"id": 101.0`},
+		{"overflowing package ID", `"id": 101`, `"id": 18446744073709551616`},
 		{"installation authority", `"completion":`, `"install":true,"completion":`},
 		{"missing original field", `"original": {"run": 71, "attempt": 2},`, ""},
 		{"confusable field", `"readback":`, `"Readback":`},

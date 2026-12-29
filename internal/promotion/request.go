@@ -11,7 +11,8 @@ import (
 )
 
 var (
-	digest       = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	digest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	// ErrSelection indicates an invalid selection or uninitialized request.
 	ErrSelection = errors.New("invalid private Perfeng selection")
 )
 
@@ -75,12 +76,16 @@ type binding struct {
 }
 
 // Request holds the expected selection by value, independent of any attempt.
+// It is safe for concurrent use. The zero value cannot resolve a result.
 type Request struct {
 	expected binding
 	id       string
 }
 
 // OfflinePerfeng binds the independently selected digests to the reviewed route.
+// Supply the enrolled descriptor and lowercase SHA-256 digests for every
+// other field. An invalid selection returns ErrSelection. The caller must
+// separately verify the graph, proof and inventory before trusting the bytes.
 func OfflinePerfeng(s Selection) (Request, error) {
 	const descriptor = "sha256:0e12d0177a9f12771fdc702fafe5357c8fd1032c5859fbd45536bf7e942e0d43"
 	if s.Descriptor != descriptor || s.Proof == descriptor || !digest.MatchString(s.Proof) ||
@@ -95,4 +100,5 @@ func OfflinePerfeng(s Selection) (Request, error) {
 	return Request{expected, fmt.Sprintf("sha256:%x", sha256.Sum256(encoded))}, nil
 }
 
+// ID returns the exact custody lookup key, or "" for a zero Request.
 func (r Request) ID() string { return r.id }
