@@ -55,6 +55,8 @@ func TestUnknownOriginal(t *testing.T) {
 
 func TestRequireConsistentHistory(t *testing.T) {
 	for _, tc := range []struct{ name, from, to string }{
+		{"earlier attempt after readback", "10:00:00", "10:04:00"},
+		{"earlier attempt after next start", "10:00:00", "10:02:01"},
 		{"readback from failed attempt", `"attempt": 2, "actor": "offline-writer", "time": "2026-12-28T10:03`, `"attempt": 1, "actor": "offline-writer", "time": "2026-12-28T10:03`},
 		{"ambiguous attempt", `"run": 72, "attempt": 1`, `"run": 71, "attempt": 1`},
 		{"unknown original link", `"original": {"run": 71`, `"original": {"run": 70`},
@@ -102,5 +104,45 @@ func TestPreserveAuthenticatedHistory(t *testing.T) {
 	if again[0].Failed[0] != "enrollment" || again[1].Copied[0] != "enrollment" ||
 		again[2].Reused[0] != "installer" || again[1].Actor != "offline-writer" {
 		t.Error("a caller changed authenticated evidence")
+	}
+}
+
+func TestReadbackWithMissingAttempt(t *testing.T) {
+	prefix, attempts, ok := bytes.Cut(example, []byte(`"attempts": [`))
+	_, remaining, found := bytes.Cut(attempts, []byte("},"))
+	if !ok || !found {
+		t.Fatal("missing example history")
+	}
+	partial := bytes.Join([][]byte{prefix, remaining}, []byte(`"attempts": [`))
+	if _, err := resolveSigned(t, partial); err != nil {
+		t.Fatal("missing failed attempt must be allowed", err)
+	}
+
+	before, read, ok := bytes.Cut(partial, []byte(`"readback":`))
+	if !ok {
+		t.Fatal("missing readback")
+	}
+	withReadback := func(id string) []byte {
+		changed := bytes.Replace(read, []byte(`"run": 71, "attempt": 2`), []byte(id), 1)
+		return bytes.Join([][]byte{before, changed}, []byte(`"readback":`))
+	}
+	earlier := withReadback(`"run": 71, "attempt": 1`)
+	refuseRecord(t, earlier)
+	refuseRecord(t, bytes.Replace(earlier, []byte("2026-12-28T10:02:00Z"), nil, 1))
+	for _, id := range []string{`"run": 71, "attempt": 3`, `"run": 70, "attempt": 1`} {
+		if _, err := resolveSigned(t, withReadback(id)); err != nil {
+			t.Fatalf("valid readback %s: %v", id, err)
+		}
+	}
+}
+
+func TestRetryAfterReadback(t *testing.T) {
+	retry := bytes.Replace(example, []byte(`"run": 72, "attempt": 1`), []byte(`"run": 71, "attempt": 3`), 1)
+	refuseRecord(t, bytes.Replace(retry, []byte("11:00:00Z"), []byte("10:02:30Z"), 1))
+	for _, when := range []string{"", "2026-12-28T10:03:00Z", "2026-12-28T12:04:00+02:00"} {
+		result, err := resolveSigned(t, bytes.Replace(retry, []byte("2026-12-28T11:00:00Z"), []byte(when), 1))
+		if err != nil || result.Attempts()[2].Time != when {
+			t.Fatalf("valid retry time %q: %v", when, err)
+		}
 	}
 }

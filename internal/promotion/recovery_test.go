@@ -199,8 +199,11 @@ func refuseRecord(t *testing.T, payload []byte) {
 		t.Fatal("fixture did not change")
 	}
 	result, err := resolveSigned(t, payload)
-	if !errors.Is(err, promotion.ErrRecord) || result.Mappings() != [4]promotion.Mapping{} {
-		t.Fatalf("expected refusal without mappings, got %v", err)
+	original, known := result.Original()
+	if !errors.Is(err, promotion.ErrRecord) || result.RequestID() != "" ||
+		result.Mappings() != [4]promotion.Mapping{} || result.Readback() != (promotion.Readback{}) ||
+		known || original != (promotion.Observation{}) || result.Attempts() != nil {
+		t.Fatalf("expected ErrRecord without evidence, got %v", err)
 	}
 	checkControl(t)
 }

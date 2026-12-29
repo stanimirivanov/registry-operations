@@ -1,6 +1,7 @@
 package promotion
 
 import (
+	"cmp"
 	"regexp"
 	"slices"
 	"time"
@@ -94,25 +95,47 @@ func (r record) history(mappings [4]Mapping) (Observation, error) {
 		return Observation{}, ErrRecord
 	}
 	var original Observation
+	type event struct {
+		AttemptID
+		at time.Time
+	}
+	var timeline []event
 	seen := make(map[AttemptID]bool)
 	for _, a := range r.Attempts {
 		if !a.valid() || seen[a.AttemptID] || !a.validEffects(mappings) {
 			return Observation{}, ErrRecord
 		}
 		seen[a.AttemptID] = true
-		started, err := time.Parse(time.RFC3339, a.Time)
-		if a.Time != "" && err != nil {
-			return Observation{}, ErrRecord
+		var started time.Time
+		if a.Time != "" {
+			started, err = time.Parse(time.RFC3339, a.Time)
+			if err != nil {
+				return Observation{}, ErrRecord
+			}
+			timeline = append(timeline, event{a.AttemptID, started})
 		}
 		if a.AttemptID == read.AttemptID && (len(a.Failed) != 0 || a.OperationsRevision != read.OperationsRevision ||
-			a.Actor != "" && a.Actor != read.Actor || started.After(observed)) {
+			a.Actor != "" && a.Actor != read.Actor) {
 			return Observation{}, ErrRecord
 		}
 		if id := r.Completion.Original; id != nil && a.AttemptID == *id {
-			if len(a.Copied)+len(a.Reused) != len(mappings) || started.After(observed) {
+			if len(a.Copied)+len(a.Reused) != len(mappings) ||
+				a.Run == read.Run && a.Attempt > read.Attempt ||
+				a.Time != "" && started.After(observed) {
 				return Observation{}, ErrRecord
 			}
 			original = a.Observation
+		}
+	}
+	// Compare known times across gaps without changing custody order.
+	// Stable sorting keeps readback after the start of its own attempt.
+	timeline = append(timeline, event{read.AttemptID, observed})
+	slices.SortStableFunc(timeline, func(a, b event) int {
+		return cmp.Or(cmp.Compare(a.Run, b.Run), cmp.Compare(a.Attempt, b.Attempt))
+	})
+	for i := 1; i < len(timeline); i++ {
+		if timeline[i].Run == timeline[i-1].Run && timeline[i].at.Before(timeline[i-1].at) {
+			return Observation{}, ErrRecord
 		}
 	}
 	if r.Completion.Original != nil && original.Run == 0 {
