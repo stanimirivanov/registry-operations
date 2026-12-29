@@ -31,6 +31,9 @@ var required = map[string][]string{
 	},
 	"cmd/perfeng-promotion": {"TestPreviewRefusals/C01", "TestPreviewRefusals/C02", "TestFrozenPromotion/U14", "TestFrozenPromotion/U15", "TestFrozenPromotion/reviewed_IDs_remain_frozen"},
 	"internal/checkout": {
+		"TestArgoConfigJSON/enrollment", "TestArgoConfigJSON/workload",
+		"TestArgoConfigJSON/enrollment/malformed", "TestArgoConfigJSON/enrollment/duplicate",
+		"TestArgoConfigJSON/workload/malformed", "TestArgoConfigJSON/workload/duplicate",
 		"TestManifestWireNames", "TestManifestWireNames/conflicting-config", "TestManifestWireNames/manifest/config", "TestManifestWireNames/manifest/layers",
 		"TestManifestWireNames/manifest/schemaVersion", "TestManifestWireNames/manifest/mediaType", "TestManifestWireNames/manifest/artifactType", "TestManifestWireNames/manifest/subject",
 		"TestManifestWireNames/config/digest", "TestManifestWireNames/config/size", "TestManifestWireNames/config/mediaType",

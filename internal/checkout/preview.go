@@ -21,11 +21,15 @@ const (
 	bundleType   = "application/vnd.dev.sigstore.bundle.v0.3+json"
 )
 
+// Descriptor identifies an OCI object by media type, content digest and byte size.
 type Descriptor struct {
 	MediaType string `json:"mediaType"`
 	Digest    string `json:"digest"`
 	Size      int    `json:"size"`
 }
+
+// Manifest describes a root and its config, layers and optional subject.
+// The original bytes determine the digest, including any extension metadata.
 type Manifest struct {
 	Schema       int          `json:"schemaVersion"`
 	MediaType    string       `json:"mediaType"`
@@ -34,6 +38,9 @@ type Manifest struct {
 	Layers       []Descriptor `json:"layers"`
 	Subject      *Descriptor  `json:"subject,omitempty"`
 }
+
+// Preview holds caller-owned inventories and proof metadata for one checkout.
+// It excludes the raw proof bundle.
 type Preview struct {
 	Roots         map[string]string       `json:"roots"`
 	Packages      map[string][]Descriptor `json:"packages"`
@@ -43,7 +50,7 @@ type Preview struct {
 func descriptor(media string, b []byte) Descriptor {
 	return Descriptor{media, fmt.Sprintf("sha256:%x", sha256.Sum256(b)), len(b)}
 }
-func members(root *os.Root, selected string, data map[string][]byte) ([]Descriptor, []byte, error) {
+func members(root *os.Root, selected string, data map[string][]byte, config any) ([]Descriptor, error) {
 	read := func(value string, limit int) ([]byte, error) {
 		if !digestPattern.MatchString(value) {
 			return nil, errors.New("invalid digest")
@@ -67,32 +74,36 @@ func members(root *os.Root, selected string, data map[string][]byte) ([]Descript
 	}
 	b, err := read(selected, ociread.Limit)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	var m Manifest
 	if err = json.Unmarshal(b, &m); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if len(m.Layers) != 1 {
-		return nil, nil, errors.New("expected one layer")
+		return nil, errors.New("expected one layer")
 	}
 	list := []Descriptor{descriptor(manifestType, b), m.Config}
 	list = append(list, m.Layers...)
-	var config []byte
 	for i, d := range list[1:] {
 		b, err = read(d.Digest, d.Size)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		if len(b) != d.Size {
-			return nil, nil, errors.New("size mismatch")
+			return nil, errors.New("size mismatch")
 		}
 		if i == 0 {
-			config = b
+			if err := strictjson.Decode(b, config); err != nil {
+				return nil, fmt.Errorf("invalid checkout config: %w", err)
+			}
 		}
 	}
-	return list, config, nil
+	return list, nil
 }
+
+// PreviewCheckout validates the fixed receipt and local graph without registry
+// access. It borrows bundle for the call and returns an empty preview on error.
 func PreviewCheckout(path string, bundle []byte) (Preview, error) {
 	return preview(path, bundle, Installer, Proof)
 }
@@ -116,12 +127,9 @@ func collect(path string, bundle []byte, installer, proof string, data map[strin
 		return p, err
 	}
 	defer root.Close()
-	release, c, err := members(root, installer, data)
-	if err != nil {
-		return p, err
-	}
 	var refs map[string]json.RawMessage
-	if err = strictjson.Decode(c, &refs); err != nil {
+	release, err := members(root, installer, data, &refs)
+	if err != nil {
 		return p, err
 	}
 	roots := map[string]string{"installer": installer}
@@ -136,7 +144,8 @@ func collect(path string, bundle []byte, installer, proof string, data map[strin
 		if !ok {
 			return p, errors.New("unexpected checkout Argo package")
 		}
-		items, _, err := members(root, value, data)
+		var config json.RawMessage
+		items, err := members(root, value, data, &config)
 		if err != nil {
 			return p, err
 		}

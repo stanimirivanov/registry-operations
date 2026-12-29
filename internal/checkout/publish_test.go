@@ -58,6 +58,11 @@ func (s *rehearsal) push(ctx context.Context, pkg string, d Descriptor, b []byte
 }
 func setup(t *testing.T, mode operation) (*rehearsal, selection) {
 	t.Helper()
+	return setupWithConfigs(t, mode, nil)
+}
+
+func setupWithConfigs(t *testing.T, mode operation, configs map[string]string) (*rehearsal, selection) {
+	t.Helper()
 	dir := t.TempDir()
 	s := &rehearsal{layoutStore: layoutStore{dir: dir}, ids: map[string]string{argo: "1", releases: "2"}, visibility: map[string]string{argo: "private", releases: "private"}}
 	if mode == appendPublic {
@@ -93,7 +98,13 @@ func setup(t *testing.T, mode operation) (*rehearsal, selection) {
 		return put(manifestType, b)
 	}
 	empty := put("application/vnd.oci.empty.v1+json", []byte("{}"))
-	en, work := root(empty, "enrollment"), root(empty, "workload")
+	argoRoot := func(role string) Descriptor {
+		if config, ok := configs[role]; ok {
+			return root(put("application/json", []byte(config)), role)
+		}
+		return root(empty, role)
+	}
+	en, work := argoRoot("enrollment"), argoRoot("workload")
 	cfg := put("application/json", []byte(fmt.Sprintf(`{"enrollment":"%s@%s","workload":"%s@%s"}`, argo, en.Digest, argo, work.Digest)))
 	installer := root(cfg, "installer")
 	index, err := json.Marshal(struct {
@@ -457,5 +468,39 @@ func checkAppendBindings(t *testing.T, s *rehearsal) {
 				t.Fatalf("wrong append binding %s:%s: got %q want %s (%v)", pkg, tag, raw, want, err)
 			}
 		}
+	}
+}
+
+func TestArgoConfigJSON(t *testing.T) {
+	for _, role := range []string{"enrollment", "workload"} {
+		t.Run(role, func(t *testing.T) {
+			valid := map[string]string{role: `{"role":"` + role + `","settings":{"count":1}}`}
+			destination, good := setupWithConfigs(t, stage, valid)
+			if _, err := preview(good.layout, good.bundle, good.installer, good.proof); err != nil {
+				t.Fatal("valid config refused", err)
+			}
+			for _, tc := range []struct{ name, config string }{
+				{"malformed", `{"settings":`},
+				{"duplicate", `{"settings":{"count":1,"count":2}}`},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					// Rebuild every ancestor and the independent proof for the damaged
+					// config so its bytes, size and digest still agree.
+					_, bad := setupWithConfigs(t, stage, map[string]string{role: tc.config})
+					if _, err := preview(bad.layout, bad.bundle, bad.installer, bad.proof); err == nil || !strings.Contains(err.Error(), "invalid checkout config") {
+						t.Errorf("expected preview config refusal, got %v", err)
+					}
+					witness := &inventoryWitness{rehearsal: destination}
+					if _, err := publish(t.Context(), bad, witness, stage); err == nil || !strings.Contains(err.Error(), "invalid checkout config") || witness.calls != 0 || len(destination.writes) != 0 {
+						t.Fatalf("invalid config reached destination: %v, %d inventories, %d writes", err, witness.calls, len(destination.writes))
+					}
+				})
+			}
+			got, err := publish(t.Context(), good, destination, stage)
+			if err != nil || len(got.Copied) != 4 {
+				t.Fatalf("restored copy: %+v %v", got, err)
+			}
+			checkAppendBindings(t, destination)
+		})
 	}
 }

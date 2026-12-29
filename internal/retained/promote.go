@@ -18,10 +18,15 @@ const retainedPackage = "ghcr.io/stanimirivanov/registry-qualification-a-retaine
 const manifestType = "application/vnd.oci.image.manifest.v1+json"
 const bundleType = "application/vnd.dev.sigstore.bundle.v0.3+json"
 
+// Receipt binds a reviewed installer digest to its expected signed statement.
+// The caller owns the statement bytes and keeps them stable during promotion.
 type Receipt struct {
 	Descriptor string
 	Statement  json.RawMessage
 }
+
+// Verify checks the borrowed installer and proof bytes without retaining or
+// modifying them. A non-nil error stops promotion or retained readback.
 type Verify func(document, bundle []byte) error
 type root struct{ role, pkg, value string }
 
@@ -136,6 +141,9 @@ func graph(ctx context.Context, s Layouts, destination bool, r Receipt, proof st
 
 type copier func(context.Context, string, string, string, string) error
 
+// Promote copies missing reviewed roots between local OCI layouts and returns
+// caller-owned references after readback. An error may leave completed copies
+// in the destination. Retrying the same selection rechecks existing bindings.
 func Promote(ctx context.Context, s Layouts, selected, proof string, r Receipt, v Verify) (map[string]string, error) {
 	return promote(ctx, s, selected, proof, r, v, copyRoot)
 }

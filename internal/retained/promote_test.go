@@ -16,6 +16,9 @@ import (
 	"testing"
 )
 
+// Reviewed destination from the qualification fixture, independent of the writer.
+const reviewedDestination = "ghcr.io/stanimirivanov/registry-qualification-a-retained"
+
 // The selection test puts this binary on PATH as an ORAS invocation witness.
 func TestMain(m *testing.M) {
 	if filepath.Base(os.Args[0]) == "oras" {
@@ -127,11 +130,11 @@ func retainedCases(t *testing.T, layout string) {
 			refs := map[string]string{}
 			for _, role := range []string{"enrollment", "workload"} {
 				d := manifest("argo", object{"config": empty("argo"), "layers": []object{put("argo", "text/plain", []byte(role))}})
-				refs[role] = retainedPackage + "/argo@" + value(d)
+				refs[role] = reviewedDestination + "/argo@" + value(d)
 			}
 			installer := manifest("releases", object{"config": put("releases", "application/json", wire(refs)), "layers": []object{put("releases", "text/plain", []byte("installer"))}})
 			selected := value(installer)
-			stmt := wire(object{"subject": []object{{"name": retainedPackage + "/releases", "digest": object{"sha256": selected[7:]}}}})
+			stmt := wire(object{"subject": []object{{"name": reviewedDestination + "/releases", "digest": object{"sha256": selected[7:]}}}})
 			if layout != "" {
 				receipt := importProducer(t, layout, s, refs)
 				selected = receipt.Descriptor
@@ -154,8 +157,8 @@ func retainedCases(t *testing.T, layout string) {
 				subject = empty("releases")
 			}
 			proof := value(manifest("releases", object{"artifactType": bundleType, "subject": subject, "config": empty("releases"), "layers": []object{layer}}))
-			refs["installer"] = retainedPackage + "/releases@" + selected
-			refs["provenance"] = retainedPackage + "/releases@" + proof
+			refs["installer"] = reviewedDestination + "/releases@" + selected
+			refs["provenance"] = reviewedDestination + "/releases@" + proof
 			r := Receipt{selected, stmt}
 			installerBytes, err := os.ReadFile(filepath.Join(s.Source, "releases", "blobs", "sha256", selected[7:]))
 			if err != nil {
@@ -369,7 +372,7 @@ func importProducer(t *testing.T, layout string, s Layouts, refs map[string]stri
 		if err = json.Unmarshal(selected[role], &ref); err != nil {
 			t.Fatal(err)
 		}
-		value, ok := strings.CutPrefix(ref, retainedPackage+"/argo@")
+		value, ok := strings.CutPrefix(ref, reviewedDestination+"/argo@")
 		if !ok || !address.MatchString(value) {
 			t.Fatal("invalid producer reference")
 		}
