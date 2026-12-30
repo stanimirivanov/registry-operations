@@ -82,12 +82,18 @@ jobs:
             go run ./internal/verify "$RUNNER_TEMP/promotion" < "$H7_PROFILES/root"
             ln "$H7_PROFILES/root" "$H7_PROFILES/O-root"
             ln "$H7_PROFILES/race" "$H7_PROFILES/O-race"
-            READINESS_RUNS="$H7_PROFILES" go test -count=1 -v ./docs/engineering-local/reporting/readiness/testdata
-            echo 'H7 supplement passed, installed verifier coverage remains incomplete'
+            export READINESS_RUNS="$H7_PROFILES" READINESS_VERIFY="$RUNNER_TEMP/verify" READINESS_CLI="$RUNNER_TEMP/promotion"
+            go test -count=1 -v ./docs/engineering-local/reporting/readiness/testdata
+            go vet ./internal/verify/testdata
+            go build -trimpath -o "$READINESS_VERIFY" ./internal/verify
+            sha256sum "$READINESS_VERIFY"
+            go test -count=1 -v ./internal/verify/testdata | tee "$H7_PROFILES/installed.log"
+            grep -Fq 'H7 installed root 283 omissions 275 named skips' "$H7_PROFILES/installed.log"
+            grep -Fq 'H7 installed race 283 omissions 275 named skips' "$H7_PROFILES/installed.log"
+            echo 'H7 supplement and installed inventory checks passed'
           )
           go test -tags=h7 -count=1 -v -run '^TestProfiles$' "$pkg" | tee "$H7_PROFILES/profiles.log"
           grep -Fq 'H7 inventory root ' "$H7_PROFILES/profiles.log"
           grep -Fq 'H7 inventory race ' "$H7_PROFILES/profiles.log"
-          echo '::warning::Installed verifier completeness remains open. See the supplemental inventory checks.'
           test -z "$(git status --porcelain)"
           echo "H7 complete $H7_SHA"

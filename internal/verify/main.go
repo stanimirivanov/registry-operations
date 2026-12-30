@@ -17,50 +17,19 @@ import (
 
 const module = "github.com/stanimirivanov/registry-operations/"
 
-var required = map[string][]string{
-	"cmd/registry-qualification": {"TestInstalledReplay/alias", "TestInstalledReplay/delete", "TestInstalledReplay/provision", "TestInstalledReplay/bootstrap"},
-	"internal/promotion":         {"TestRecordedGraph", "TestSecondPlatform", "TestOfflineCosign/verify-signature", "TestOfflineCosign/verify-issuer", "TestOfflineCosign/verify-identity", "TestOfflineResume", "TestOfflineHolds"},
-	"internal/strictjson":        {"TestDocumentEncoding"},
-	"internal/ociread":           {"TestReadBudget", "TestBoundedCommand"},
-	"internal/retained": {
-		"TestCompletedRead", "TestDeadlineAndReaping/false", "TestDeadlineAndReaping/true",
-		"TestRetainedLayouts/oversize", "TestRetainedLayouts/repeat", "TestUnreviewedSelection", "TestRetainedLayouts/invalid-utf8",
-		"TestRetainedLayouts/manifest-fields/config", "TestRetainedLayouts/manifest-fields/digest",
-		"TestRetainedLayouts/proof-media/manifest", "TestRetainedLayouts/proof-media/artifact", "TestRetainedLayouts/proof-media/subject", "TestRetainedLayouts/proof-media/config", "TestRetainedLayouts/proof-media/layer",
-		"TestRetainedLayouts/subject", "TestRetainedLayouts/materials", "TestRetainedLayouts/signer",
-		"TestRetainedLayouts/dsse/envelope", "TestRetainedLayouts/dsse/payload", "TestRetainedLayouts/dsse/type",
-		"TestRetainedLayouts/missing-layer", "TestRetainedLayouts/interruption-conflict",
-		"TestAmbiguousStatementRefused",
-	},
-	"cmd/perfeng-promotion": {"TestPreviewRefusals/C01", "TestPreviewRefusals/C02", "TestFrozenPromotion/U14", "TestFrozenPromotion/U15", "TestFrozenPromotion/reviewed_IDs_remain_frozen"},
-	"internal/checkout": {
-		"TestReviewedCheckoutIdentity",
-		"TestArgoConfigJSON/enrollment", "TestArgoConfigJSON/workload",
-		"TestArgoConfigJSON/enrollment/malformed", "TestArgoConfigJSON/enrollment/duplicate",
-		"TestArgoConfigJSON/workload/malformed", "TestArgoConfigJSON/workload/duplicate",
-		"TestManifestWireNames", "TestManifestWireNames/conflicting-config", "TestManifestWireNames/manifest/config", "TestManifestWireNames/manifest/layers",
-		"TestManifestWireNames/manifest/schemaVersion", "TestManifestWireNames/manifest/mediaType", "TestManifestWireNames/manifest/artifactType", "TestManifestWireNames/manifest/subject",
-		"TestManifestWireNames/config/digest", "TestManifestWireNames/config/size", "TestManifestWireNames/config/mediaType",
-		"TestManifestWireNames/layers/digest", "TestManifestWireNames/layers/size", "TestManifestWireNames/layers/mediaType",
-		"TestManifestWireNames/subject/digest", "TestManifestWireNames/subject/size", "TestManifestWireNames/subject/mediaType",
-		"TestSourceBounds", "TestLayoutReadLimit/exact", "TestLayoutReadLimit/over", "TestLayoutReadLimit/short", "TestLayoutReadLimit/changed", "TestLayoutReadLimit/restored", "TestCatalogCanonicalFields", "TestCatalogCanonicalFields/id", "TestCatalogCanonicalFields/login", "TestCatalogCanonicalFields/tags",
-		"TestPreviewInventory/valid", "TestPreviewInventory/checkout_installer_config", "TestPreviewInventory/checkout_enrollment_layer", "TestPreviewInventory/checkout_workload_layer",
-		"TestVersions/U01", "TestVersions/U02", "TestLostAcknowledgement/synthetic",
-		"TestStagingPreflight/releases/untagged", "TestStagingPreflight/releases/identity",
-		"TestStagingPreflight/argo/absent", "TestStagingPreflight/releases/absent",
-		"TestStagingPreflight/argo/public", "TestStagingPreflight/releases/public",
-		"TestStagingPreflight/argo/complete-public", "TestStagingPreflight/releases/complete-public",
-		"TestCatalogPages/2", "TestCatalogPages/3", "TestCatalogHTTP/404", "TestCatalogHTTP/403", "TestCatalogHTTP/500",
-		"TestEnrollmentRequest", "TestRegistryBlobReadback", "TestRegistryReferrer",
-		"TestChangedProofBeforeStaging", "TestVerifyAndCorruption/U23", "TestVerifyAndCorruption/U24", "TestVerifyAndCorruption/U25", "TestVersions/U26",
-		"TestMarkerRetirement", "TestMarkerRetirement/U28", "TestMarkerRetirement/U29", "TestMarkerRetirement/U30",
-		"TestHistoricalAttemptRecorded", "TestAppendRecovery", "TestMissingHistoryStopsAllWrites", "TestAppendRecovery/wrong-id", "TestAppendRecovery/foreign-version",
-		"TestHistory", "TestMissingResolvedHistory", "TestHistoryChangesBeforeFirstWrite",
-	},
-}
+type result struct{ Package, Test string }
 
 func evidence(input io.Reader) error {
-	passed := map[string]bool{}
+	// Keep package and test separate. A slash in a subtest name is data.
+	remaining := map[result]string{
+		{module + "internal/verify", ""}: "skip", // Only package without test files.
+	}
+	for pkg, tests := range required {
+		remaining[result{module + pkg, ""}] = "pass"
+		for _, test := range tests {
+			remaining[result{module + pkg, test}] = "pass"
+		}
+	}
 	decoder := json.NewDecoder(input)
 	for {
 		var event struct{ Action, Package, Test string }
@@ -71,22 +40,29 @@ func evidence(input io.Reader) error {
 		if err != nil {
 			return err
 		}
-		name := event.Package + "/" + event.Test
 		switch event.Action {
-		case "pass":
-			passed[name] = true
-		case "fail", "skip":
-			if event.Test != "" || event.Action == "fail" {
-				return fmt.Errorf("%s: %s", name, event.Action)
+		case "start", "run", "pause", "cont", "output", "bench":
+			continue
+		case "pass", "skip":
+			key := result{event.Package, event.Test}
+			want, ok := remaining[key]
+			if !ok {
+				return fmt.Errorf("unexpected or repeated result %s/%s", event.Package, event.Test)
 			}
+			if event.Action != want {
+				return fmt.Errorf("%s/%s: %s", event.Package, event.Test, event.Action)
+			}
+			delete(remaining, key)
+		default:
+			return fmt.Errorf("%s/%s: %s", event.Package, event.Test, event.Action)
 		}
 	}
-	for pkg, tests := range required {
-		for _, test := range tests {
-			if !passed[module+pkg+"/"+test] {
-				return fmt.Errorf("missing passing case %s/%s", pkg, test)
-			}
+	for key := range remaining {
+		pkg := strings.TrimPrefix(key.Package, module)
+		if key.Test == "" {
+			return fmt.Errorf("missing package result %s", pkg)
 		}
+		return fmt.Errorf("missing passing case %s/%s", pkg, key.Test)
 	}
 	return nil
 }

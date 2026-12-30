@@ -14,9 +14,16 @@ Comparing just exit codes loses this distinction.
 
 The synthetic retry ledger uses a Go overlay only in the observer process.
 The controls inject an extra attempt, omit the history check and restore
-the original. The normal and race suites use unchanged packages. Inventory
-and proof checks supplement the installed verifier. Its omissions remain
-open. Both manual routes stay frozen.
+the original. Keep both manual routes frozen.
+
+The installed verifier requires the [reviewed names](../../../../internal/verify/required.go)
+and all eight package results. Only the package without tests can report a
+package skip. The [command test](../../../../internal/verify/testdata/evidence_test.go)
+consumes both real streams. It removes each terminal event, injects each
+named skip and checks diagnostics, duplicate rejection and restoration.
+The independent inventory and Cosign checks still run separately. If the
+suite changes, review the actual additions and removals against both
+inventories before updating either one.
 
 ## Replay
 
