@@ -1,0 +1,107 @@
+name: H7 offline reporting
+on:
+  push:
+    branches: [feature/h7-reporting]
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    name: H7 evidence only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      registry:
+        image: registry:3.0.0@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e
+        ports:
+          - 5000/tcp
+    env:
+      GOENV: 'off'
+      GOWORK: 'off'
+      GOTOOLCHAIN: local
+      GOFLAGS: -buildvcs=false
+      GOTELEMETRY: 'off'
+      H7_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417
+        with:
+          go-version: '1.27.3'
+          cache: false
+      - uses: ./.github/actions/install-oras
+      - name: Prepare public inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          GOPROXY=direct go mod download github.com/stanimirivanov/deployment-primitives@v0.0.0-20261229113222-3dfaff71c1a6
+          curl --retry 3 -fsSLo "$RUNNER_TEMP/cosign" https://github.com/sigstore/cosign/releases/download/v3.0.2/cosign-linux-amd64
+          echo "46dbdcb5467a3dfec2526923d0b3365e40c8d9dc00ec23d5aca3437449e8cbfd  $RUNNER_TEMP/cosign" | sha256sum --strict -c -
+          chmod 500 "$RUNNER_TEMP/cosign"
+      - name: Report controls and offline verification
+        shell: bash
+        env:
+          GOPROXY: 'off'
+          GONOPROXY: none
+          PERFENG_TEST_REGISTRY_PORT: ${{ job.services.registry.ports['5000'] }}
+        run: |
+          set -euo pipefail
+          export H7_PROFILES="$RUNNER_TEMP/h7-profiles"
+          mkdir "$H7_PROFILES"
+          test "$(git rev-parse HEAD)" = "$H7_SHA"
+          test -z "$(git status --porcelain)"
+          test "$(go env GOVERSION)" = go1.27.3
+          test "$(go env CGO_ENABLED)" = 1
+          go version
+          sha256sum "$(command -v go)"
+          go env GOOS GOARCH CGO_ENABLED GOWORK GOTOOLCHAIN GOFLAGS GOPROXY
+          go mod verify
+          go list -m -f '{{.Path}} {{.Version}} {{.Sum}}' github.com/stanimirivanov/deployment-primitives
+          export PERFENG_TEST_COSIGN="$RUNNER_TEMP/cosign"
+          test -n "$PERFENG_TEST_REGISTRY_PORT"
+          sha256sum "$(command -v oras)" "$PERFENG_TEST_COSIGN"
+          echo "040e140304b7dbdd9b40dacd798e2303cea44ad84eeb210750afdf15f1dcf8b4  $(command -v oras)" | sha256sum --strict -c -
+          pkg=./docs/engineering-local/reporting/h6/testdata
+          test -z "$(gofmt -l docs/engineering-local/reporting)"
+          go vet -tags=h7 "$pkg"
+          go test -tags=h7 -count=1 -timeout 15m -v -run '^Test(Live|IncompleteEvidence)$' "$pkg" | tee "$H7_PROFILES/controls.log"
+          grep -Fxq "H7 controls verified $H7_SHA" "$H7_PROFILES/controls.log"
+          grep -Fq -- '--- PASS: TestIncompleteEvidence ' "$H7_PROFILES/controls.log"
+          (
+            test -z "$(gofmt -l cmd internal)"
+            go mod tidy -diff
+            go vet ./...
+            go test -count=1 -json ./... > "$H7_PROFILES/root"
+            go test -race -count=1 -json ./... > "$H7_PROFILES/race"
+            go build -trimpath -o "$RUNNER_TEMP/promotion" ./cmd/perfeng-promotion
+            go build -a -trimpath -o "$RUNNER_TEMP/rebuild" ./cmd/perfeng-promotion
+            cmp "$RUNNER_TEMP/promotion" "$RUNNER_TEMP/rebuild"
+            sha256sum "$RUNNER_TEMP/promotion"
+            go run ./internal/verify "$RUNNER_TEMP/promotion" < "$H7_PROFILES/root"
+            ln "$H7_PROFILES/root" "$H7_PROFILES/O-root"
+            ln "$H7_PROFILES/race" "$H7_PROFILES/O-race"
+            export READINESS_RUNS="$H7_PROFILES" READINESS_VERIFY="$RUNNER_TEMP/verify" READINESS_CLI="$RUNNER_TEMP/promotion"
+            go test -count=1 -json ./docs/engineering-local/reporting/readiness/testdata > "$H7_PROFILES/supplement"
+            go vet ./internal/verify/testdata
+            go build -trimpath -o "$READINESS_VERIFY" ./internal/verify
+            sha256sum "$READINESS_VERIFY"
+            go test -count=1 -v ./internal/verify/testdata | tee "$H7_PROFILES/installed.log"
+            grep -Fq 'H7 installed root 283 omissions 275 named skips' "$H7_PROFILES/installed.log"
+            grep -Fq 'H7 installed race 283 omissions 275 named skips' "$H7_PROFILES/installed.log"
+          )
+          go test -tags=h7 -count=1 -v -run '^Test(Profiles|Supplement)$' "$pkg" | tee "$H7_PROFILES/profiles.log"
+          grep -Fq 'H7 supplement pass ' "$H7_PROFILES/profiles.log"
+          grep -Fq 'H7 inventory root ' "$H7_PROFILES/profiles.log"
+          grep -Fq 'H7 inventory race ' "$H7_PROFILES/profiles.log"
+          test -z "$(git status --porcelain)"
+          echo "H7 complete $H7_SHA"
+      - name: Report failed observations
+        if: failure()
+        env:
+          GOPROXY: 'off'
+          GONOPROXY: none
+          H7_PROFILES: ${{ runner.temp }}/h7-profiles
+        run: go test -tags=h7 -count=1 -v -run '^TestFailureReport$' ./docs/engineering-local/reporting/h6/testdata

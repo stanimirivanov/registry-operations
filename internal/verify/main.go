@@ -2,93 +2,99 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/stanimirivanov/registry-operations/internal/strictjson"
 )
 
 const module = "github.com/stanimirivanov/registry-operations/"
 
-var required = map[string][]string{
-	"cmd/registry-qualification": {"TestInstalledReplay/alias", "TestInstalledReplay/delete", "TestInstalledReplay/provision", "TestInstalledReplay/bootstrap"},
-	"internal/promotion":         {"TestRecordedGraph", "TestSecondPlatform", "TestOfflineCosign/verify-signature", "TestOfflineCosign/verify-issuer", "TestOfflineCosign/verify-identity", "TestOfflineResume", "TestOfflineHolds"},
-	"internal/strictjson":        {"TestDocumentEncoding"},
-	"internal/ociread":           {"TestReadBudget", "TestBoundedCommand"},
-	"internal/retained": {
-		"TestCompletedRead", "TestDeadlineAndReaping/false", "TestDeadlineAndReaping/true",
-		"TestRetainedLayouts/oversize", "TestRetainedLayouts/repeat", "TestUnreviewedSelection", "TestRetainedLayouts/invalid-utf8",
-		"TestRetainedLayouts/manifest-fields/config", "TestRetainedLayouts/manifest-fields/digest",
-		"TestRetainedLayouts/proof-media/manifest", "TestRetainedLayouts/proof-media/artifact", "TestRetainedLayouts/proof-media/subject", "TestRetainedLayouts/proof-media/config", "TestRetainedLayouts/proof-media/layer",
-		"TestRetainedLayouts/subject", "TestRetainedLayouts/materials", "TestRetainedLayouts/signer",
-		"TestRetainedLayouts/dsse/envelope", "TestRetainedLayouts/dsse/payload", "TestRetainedLayouts/dsse/type",
-		"TestRetainedLayouts/missing-layer", "TestRetainedLayouts/interruption-conflict",
-		"TestAmbiguousStatementRefused",
-	},
-	"cmd/perfeng-promotion": {"TestPreviewRefusals/C01", "TestPreviewRefusals/C02", "TestFrozenPromotion/U14", "TestFrozenPromotion/U15", "TestFrozenPromotion/reviewed_IDs_remain_frozen"},
-	"internal/checkout": {
-		"TestReviewedCheckoutIdentity",
-		"TestArgoConfigJSON/enrollment", "TestArgoConfigJSON/workload",
-		"TestArgoConfigJSON/enrollment/malformed", "TestArgoConfigJSON/enrollment/duplicate",
-		"TestArgoConfigJSON/workload/malformed", "TestArgoConfigJSON/workload/duplicate",
-		"TestManifestWireNames", "TestManifestWireNames/conflicting-config", "TestManifestWireNames/manifest/config", "TestManifestWireNames/manifest/layers",
-		"TestManifestWireNames/manifest/schemaVersion", "TestManifestWireNames/manifest/mediaType", "TestManifestWireNames/manifest/artifactType", "TestManifestWireNames/manifest/subject",
-		"TestManifestWireNames/config/digest", "TestManifestWireNames/config/size", "TestManifestWireNames/config/mediaType",
-		"TestManifestWireNames/layers/digest", "TestManifestWireNames/layers/size", "TestManifestWireNames/layers/mediaType",
-		"TestManifestWireNames/subject/digest", "TestManifestWireNames/subject/size", "TestManifestWireNames/subject/mediaType",
-		"TestSourceBounds", "TestLayoutReadLimit/exact", "TestLayoutReadLimit/over", "TestLayoutReadLimit/short", "TestLayoutReadLimit/changed", "TestLayoutReadLimit/restored", "TestCatalogCanonicalFields", "TestCatalogCanonicalFields/id", "TestCatalogCanonicalFields/login", "TestCatalogCanonicalFields/tags",
-		"TestPreviewInventory/valid", "TestPreviewInventory/checkout_installer_config", "TestPreviewInventory/checkout_enrollment_layer", "TestPreviewInventory/checkout_workload_layer",
-		"TestVersions/U01", "TestVersions/U02", "TestLostAcknowledgement/synthetic",
-		"TestStagingPreflight/releases/untagged", "TestStagingPreflight/releases/identity",
-		"TestStagingPreflight/argo/absent", "TestStagingPreflight/releases/absent",
-		"TestStagingPreflight/argo/public", "TestStagingPreflight/releases/public",
-		"TestStagingPreflight/argo/complete-public", "TestStagingPreflight/releases/complete-public",
-		"TestCatalogPages/2", "TestCatalogPages/3", "TestCatalogHTTP/404", "TestCatalogHTTP/403", "TestCatalogHTTP/500",
-		"TestEnrollmentRequest", "TestRegistryBlobReadback", "TestRegistryReferrer",
-		"TestChangedProofBeforeStaging", "TestVerifyAndCorruption/U23", "TestVerifyAndCorruption/U24", "TestVerifyAndCorruption/U25", "TestVersions/U26",
-		"TestMarkerRetirement", "TestMarkerRetirement/U28", "TestMarkerRetirement/U29", "TestMarkerRetirement/U30",
-		"TestHistoricalAttemptRecorded", "TestAppendRecovery", "TestMissingHistoryStopsAllWrites", "TestAppendRecovery/wrong-id", "TestAppendRecovery/foreign-version",
-		"TestHistory", "TestMissingResolvedHistory", "TestHistoryChangesBeforeFirstWrite",
-	},
-}
+type result struct{ Package, Test string }
 
 func evidence(input io.Reader) error {
-	passed := map[string]bool{}
-	decoder := json.NewDecoder(input)
-	for {
-		var event struct{ Action, Package, Test string }
-		err := decoder.Decode(&event)
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return err
-		}
-		name := event.Package + "/" + event.Test
-		switch event.Action {
-		case "pass":
-			passed[name] = true
-		case "fail", "skip":
-			if event.Test != "" || event.Action == "fail" {
-				return fmt.Errorf("%s: %s", name, event.Action)
-			}
-		}
+	// Keep package and test separate. A slash in a subtest name is data.
+	remaining := map[result]string{
+		{module + "internal/verify", ""}: "skip", // Only package without test files.
 	}
 	for pkg, tests := range required {
+		remaining[result{module + pkg, ""}] = "pass"
 		for _, test := range tests {
-			if !passed[module+pkg+"/"+test] {
-				return fmt.Errorf("missing passing case %s/%s", pkg, test)
-			}
+			remaining[result{module + pkg, test}] = "pass"
 		}
 	}
-	return nil
+	// Keep scanning after a gap. A later known failure takes precedence,
+	// and a failing stream must still identify its missing completions.
+	var failures, gaps []string
+	scan := bufio.NewScanner(input)
+	for scan.Scan() {
+		var fields strictjson.Fields
+		var key result
+		var action string
+		if strictjson.Decode(scan.Bytes(), &fields) != nil || !fields.Read("Action", &action) {
+			gaps = append(gaps, "invalid test event")
+			continue
+		}
+		// Build events can identify an import path instead of a test package.
+		if action == "build-fail" {
+			failures = append(failures, "build-fail")
+			continue
+		}
+		if !fields.Read("Package", &key.Package) || key.Package == "" || !fields.Optional("Test", &key.Test) ||
+			(fields["Test"] != nil && key.Test == "") || strings.ContainsAny(key.Package+key.Test, " \t\r\n") {
+			gaps = append(gaps, "invalid test event")
+			continue
+		}
+		want, ok := remaining[key]
+		switch action {
+		case "pause", "cont", "output", "bench":
+			continue
+		case "start", "run":
+			if !ok || (action == "start") != (key.Test == "") {
+				gaps = append(gaps, "unexpected test start")
+			}
+			continue
+		case "fail":
+			failures = append(failures, fmt.Sprintf("%s/%s: %s", key.Package, key.Test, action))
+		case "pass", "skip":
+			if !ok {
+				gaps = append(gaps, fmt.Sprintf("unexpected or repeated result %s/%s: %s", key.Package, key.Test, action))
+			} else if action != want {
+				gaps = append(gaps, fmt.Sprintf("%s/%s: %s", key.Package, key.Test, action))
+			}
+		default:
+			gaps = append(gaps, "invalid test event")
+			continue
+		}
+		delete(remaining, key)
+	}
+	if scan.Err() != nil {
+		gaps = append(gaps, "unreadable test stream")
+	}
+	for key := range remaining {
+		pkg := strings.TrimPrefix(key.Package, module)
+		if key.Test == "" {
+			gaps = append(gaps, "missing package result "+pkg)
+		} else {
+			gaps = append(gaps, "missing passing case "+pkg+"/"+key.Test)
+		}
+	}
+	if len(failures)+len(gaps) == 0 {
+		return nil
+	}
+	slices.Sort(gaps)
+	return errors.New(strings.Join(append(failures, gaps...), "\n"))
 }
 
 func installed(binary string) error {

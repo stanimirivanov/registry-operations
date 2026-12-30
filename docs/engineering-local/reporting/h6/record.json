@@ -1,0 +1,124 @@
+{
+  "id": "H6",
+  "predecessor": "H5",
+  "repository": "stanimirivanov/registry-operations",
+  "owner": "Registry Operations owner",
+  "revision": "ee6ca938caa52ebd969e85bc8703c070c8c59a26",
+  "base": "6e8b4c1be59307d8d9b5bd505ac6f1d28ae97e63",
+  "edition": "1.0.0",
+  "source": "6f930cf68d46601fdd0c345a1f58964f0e37b03b",
+  "rules": [
+    "Q33",
+    "Q34",
+    "Q36",
+    "Q37",
+    "Q38",
+    "Q39"
+  ],
+  "date": "2026-12-30",
+  "profile": "Development",
+  "level": "offline reporting",
+  "claim": "Retry history and synthetic write attempts",
+  "expected": "Preserve original run 71 attempt 2, keep unknown history unknown, attempt each role once and perform no additional write on completed replay.",
+  "observer": "The H5 hook counts attempts before synthetic writes. Independent history cases check the original and the unknown path.",
+  "environment": {
+    "go": "go1.27.3 linux/amd64",
+    "go_sha256": "5f5eb6d0b2fb6aa0bb5d5f8c5f1c944e0de955c925f0111af92a9d8f79680b5b",
+    "CGO_ENABLED": 1,
+    "GOWORK": "off",
+    "GOTOOLCHAIN": "local",
+    "GOPROXY": "off",
+    "GONOPROXY": "none",
+    "GOENV": "off",
+    "GOFLAGS": "-buildvcs=false",
+    "tags": [],
+    "root_module_verified": true
+  },
+  "sha256": {
+    "go.mod": "a31ce807c9fe46398a9a8bdfea98c712dd8701ee06ddb3893949a7fa3f327428",
+    "go.sum": "54a1620c97992c5cc100179a82d972ddc9f6632bec5d518998dce73c8b601863",
+    "docs/engineering-local/reporting/record.json": "78ad29073d315c1629232c38991197d197dd45018dd226efd0e22e43aab35770",
+    "docs/engineering-local/reporting/testdata/attempts_test.go": "28c3440f21d8c2d6a02a680a16906b6266d12cae5b640ee2c7ca0fbe6013cb35"
+  },
+  "package": "github.com/stanimirivanov/registry-operations/internal/promotion",
+  "command": "go test -count=1 -json -run '^(TestPreserveOriginalAcrossRetry|TestUnknownOriginal|TestH5Attempts)$' ./internal/promotion",
+  "required": [
+    "package",
+    "TestPreserveOriginalAcrossRetry",
+    "TestUnknownOriginal",
+    "TestH5Attempts"
+  ],
+  "controls": {
+    "fault": "The attempt ledger caught a second synthetic workload entry after acknowledgement loss.",
+    "unavailable": "Filtering out TestPreserveOriginalAcrossRetry left both other tests and the package green."
+  },
+  "runs": [
+    {
+      "scenario": "complete",
+      "exit": 0,
+      "outcomes": {
+        "package": "pass",
+        "TestPreserveOriginalAcrossRetry": "pass",
+        "TestUnknownOriginal": "pass",
+        "TestH5Attempts": "pass"
+      },
+      "gaps": [],
+      "verdict": "pass",
+      "messages": [
+        "TestH5Attempts · attempts including reopen [workload enrollment installer provenance completion]"
+      ]
+    },
+    {
+      "scenario": "fault",
+      "exit": 1,
+      "outcomes": {
+        "package": "fail",
+        "TestPreserveOriginalAcrossRetry": "pass",
+        "TestUnknownOriginal": "pass",
+        "TestH5Attempts": "fail"
+      },
+      "gaps": [],
+      "verdict": "fail",
+      "messages": [
+        "TestH5Attempts · unexpected attempt ledger [workload workload enrollment installer provenance completion]"
+      ]
+    },
+    {
+      "scenario": "unavailable",
+      "exit": 0,
+      "outcomes": {
+        "package": "pass",
+        "TestPreserveOriginalAcrossRetry": "absent",
+        "TestUnknownOriginal": "pass",
+        "TestH5Attempts": "pass"
+      },
+      "gaps": [
+        "TestPreserveOriginalAcrossRetry"
+      ],
+      "verdict": "blocked",
+      "messages": [
+        "TestH5Attempts · attempts including reopen [workload enrollment installer provenance completion]"
+      ]
+    },
+    {
+      "scenario": "restored",
+      "exit": 0,
+      "outcomes": {
+        "package": "pass",
+        "TestPreserveOriginalAcrossRetry": "pass",
+        "TestUnknownOriginal": "pass",
+        "TestH5Attempts": "pass"
+      },
+      "gaps": [],
+      "verdict": "pass",
+      "messages": [
+        "TestH5Attempts · attempts including reopen [workload enrollment installer provenance completion]"
+      ]
+    }
+  ],
+  "retry": "Remove the injection and filter. Require both history completions and the original five-entry ledger.",
+  "limits": "H5 found that the installed verifier accepted missing history. This offline hook gives no live no-send assurance. Both manual routes remain disabled.",
+  "exclusions": "No PR, CI parity, qualification or approval claim. Separate obligations and preparation in README.md.",
+  "next_owner": "Registry Operations owner",
+  "replay": "README.md#replay"
+}
