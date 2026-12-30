@@ -1,4 +1,5 @@
-// Explicit local supplement to internal/verify. No workflow consumes this test.
+// Independent inventory for local replay and H7 reporting. The required
+// verification workflow runs internal/verify separately.
 package reporting_test
 
 import (

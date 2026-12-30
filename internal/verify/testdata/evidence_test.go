@@ -46,6 +46,17 @@ func TestInstalledEvidence(t *testing.T) {
 			t.Fatal(err)
 		}
 		check(raw, 0, "")
+		for _, replacement := range []string{
+			`"Action":"fail","Action":"pass"`,
+			`"Action":"fail","action":"pass"`,
+			`"action":"pass"`,
+			`"package":"other","Action":"pass"`,
+			`"test":"other","Action":"pass"`,
+			`"Test":null,"Action":"pass"`,
+		} {
+			edit := bytes.Replace(raw, []byte(`"Action":"pass"`), []byte(replacement), 1)
+			check(edit, 1, "invalid test event")
+		}
 		var removed, skipped int
 		// Edit one terminal event in a fresh copy. Keep the tests' run and
 		// output records so they cannot substitute for a missed completion.
@@ -91,7 +102,16 @@ func TestInstalledEvidence(t *testing.T) {
 		check(append(bytes.Clone(raw), event("pass")...), 1, "unexpected or repeated result")
 		check(event("skip"), 1, pkg+"/: skip")
 		check(event("fail"), 1, pkg+"/: fail")
+		check([]byte(`{"Action":"build-fail","ImportPath":"broken"}`), 1, "build-fail")
+		check(append(bytes.Clone(raw), event("run")...), 1, "unexpected test start")
+		// A later failure must not be hidden by an earlier gap, or vice versa.
+		skip := []byte(fmt.Sprintf(`{"Package":%q,"Test":"TestPreserveOriginalAcrossRetry","Action":"skip"}`+"\n", pkg))
+		fail := []byte(fmt.Sprintf(`{"Package":%q,"Test":"TestUnknownOriginal","Action":"fail"}`+"\n", pkg))
+		for _, mixed := range [][]byte{append(skip, fail...), append(fail, skip...)} {
+			check(mixed, 1, pkg+"/TestUnknownOriginal: fail\n"+pkg+"/TestPreserveOriginalAcrossRetry: skip")
+			check(mixed, 1, "missing passing case ")
+		}
 		check(raw, 0, "")
-		fmt.Println("H7 installed", suite, removed, "omissions", skipped, "named skips, duplicate, package skip, failure refused and original restored")
+		fmt.Println("H7 installed", suite, removed, "omissions", skipped, "named skips, ambiguous events, duplicate, package skip and mixed failures refused, original restored")
 	}
 }

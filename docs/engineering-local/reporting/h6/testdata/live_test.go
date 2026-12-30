@@ -6,8 +6,9 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -48,13 +49,13 @@ func TestLive(t *testing.T) {
 		"docs/engineering-local/reporting/testdata/attempts_test.go":  "28c3440f21d8c2d6a02a680a16906b6266d12cae5b640ee2c7ca0fbe6013cb35",
 		"go.mod":                      "a31ce807c9fe46398a9a8bdfea98c712dd8701ee06ddb3893949a7fa3f327428",
 		"go.sum":                      "54a1620c97992c5cc100179a82d972ddc9f6632bec5d518998dce73c8b601863",
-		"internal/verify/main.go":     "20e43bcbbdbe0147c03fee4c6724d76bdb395eff47d084939a75fe1a83202696",
+		"internal/verify/main.go":     "c7cdf9d02ba0971cedbf495f9a8d7938e3cef2170e0eeb56c6819eb2074ebb17",
 		"internal/verify/required.go": "de1e13667c30faa41d520429c251bc1119c7967861c760eb74e2689c022ff387",
-		"internal/verify/testdata/evidence_test.go":                             "db78404cd74da90b6e1148097fc742055331d07adae479c20280eb92f2e710fe",
+		"internal/verify/testdata/evidence_test.go":                             "1a77ab71b40b1468e71e8d140f3274fb9235b942a43227c4da68d8641034f412",
 		".github/workflows/perfeng-promotion.yml":                               "eb7735a1890010abff680b56f356d2301e1bdfa6a9f56ca3108cff1630c4aeec",
 		".github/workflows/perfeng-checkout-promotion.yml":                      "304bd2a6a2fb18077608e6938154888535bcf5057a0b94bd4f8c8bca07b598b8",
-		"docs/engineering-local/reporting/readiness/testdata/inventory_test.go": "65ad30626d1d49d00ea332d3761ddab93d57138c8a547592d59052310865d144",
-		"docs/engineering-local/reporting/readiness/testdata/proof_test.go":     "5b6d3a96527401861e36a0f9c562115243246360eeb42a2838ab292c56ea1a33",
+		"docs/engineering-local/reporting/readiness/testdata/inventory_test.go": "5e027618137b7486f79b7a2d9aa92e145f2a8120bab1b9000c9fe7b3e14319b2",
+		"docs/engineering-local/reporting/readiness/testdata/proof_test.go":     "cc4458cad399d1fe70f0afb16391b7e5693796e89f5880983c62adf08f3b2ba7",
 	} {
 		got := fmt.Sprintf("%x", sha256.Sum256(read(t, filepath.Join(root, file))))
 		if got != want {
@@ -132,55 +133,130 @@ func TestLive(t *testing.T) {
 	fmt.Println("H7 controls verified", head)
 }
 
-// Preserve named outcomes without exposing test output, random fixture paths
-// or timings. A missing child cannot borrow its parent's result.
-func TestProfiles(t *testing.T) {
+// Decode only the pinned Go tool's event format. Require exact member names
+// and reject duplicate keys before taking any credit for a passing action.
+type testEvent struct {
+	Package, Action, Time, Output, OutputType string
+	Test                                      jsontext.Value
+	Elapsed                                   float64
+}
+
+func completions(t *testing.T, suite string, raw []byte) ([]string, int) {
+	t.Helper()
+	var rows []string
+	count := 0
+	for line := range bytes.Lines(raw) {
+		var event testEvent
+		if jsonv2.Unmarshal(line, &event, jsonv2.RejectUnknownMembers(true)) != nil || event.Package == "" {
+			t.Fatalf("%s: invalid test event", suite)
+		}
+		var name string
+		if event.Test != nil && (jsonv2.Unmarshal(event.Test, &name) != nil || name == "") {
+			t.Fatalf("%s: invalid test name", suite)
+		}
+		if strings.ContainsAny(event.Package+name, " \t\r\n") {
+			t.Fatalf("%s: invalid result identity", suite)
+		}
+		switch event.Action {
+		case "start", "run", "pause", "cont", "output", "bench":
+			continue
+		case "skip", "pass":
+			if name != "" {
+				if event.Action == "skip" {
+					t.Fatalf("skipped %s %s", event.Package, name)
+				}
+				count++
+			}
+			rows = append(rows, event.Package+" "+name+" "+event.Action)
+		default:
+			t.Fatalf("%s: failed or unknown action %q", suite, event.Action)
+		}
+	}
+	slices.Sort(rows)
+	return rows, count
+}
+
+// Run only after a failed job step. Keep the original nonzero status and
+// report observed failures without copying arbitrary test output into CI.
+func TestFailureReport(t *testing.T) {
 	dir := os.Getenv("H7_PROFILES")
 	if !filepath.IsAbs(dir) {
 		t.Fatal("missing profile directory")
 	}
-	var first []string
-	for _, suite := range []string{"root", "race"} {
-		stream := json.NewDecoder(bytes.NewReader(read(t, filepath.Join(dir, suite))))
-		var rows []string
-		count := 0
-		for {
-			var e struct{ Package, Test, Action string }
-			err := stream.Decode(&e)
-			if err == io.EOF {
-				break
+	for _, suite := range []string{"root", "race", "supplement"} {
+		raw, err := os.ReadFile(filepath.Join(dir, suite))
+		if err != nil || len(raw) == 0 {
+			t.Logf("%s: no capture", suite)
+			continue
+		}
+		for line := range bytes.Lines(raw) {
+			var event struct{ Package, Test, Action string }
+			if jsonv2.Unmarshal(line, &event) != nil {
+				t.Logf("%s: invalid event", suite)
+				continue
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			switch e.Action {
-			case "fail", "build-fail":
-				t.Fatalf("%s failed %s %s", suite, e.Package, e.Test)
-			case "skip", "pass":
-				if e.Test != "" {
-					if e.Action == "skip" {
-						t.Fatalf("skipped %s %s", e.Package, e.Test)
-					}
-					count++
-				}
-				rows = append(rows, e.Package+" "+e.Test+" "+e.Action)
+			switch event.Action {
+			case "fail", "build-fail", "skip":
+				t.Logf("%s: %s %q %q", suite, event.Action, event.Package, event.Test)
 			}
 		}
-		want := 275
+	}
+}
 
-		slices.Sort(rows)
+func profile(t *testing.T, suite string) []byte {
+	t.Helper()
+	dir := os.Getenv("H7_PROFILES")
+	if !filepath.IsAbs(dir) {
+		t.Fatal("missing profile directory")
+	}
+	return read(t, filepath.Join(dir, suite))
+}
+
+// Bind both suites independently to the reviewed pre-revision inventory,
+// including every package result and the exact no-test package exceptions.
+func TestProfiles(t *testing.T) {
+	const want = 275
+	const inventory = "48768579088edaa2f70f1edd4cf001ac3548b8aec34d43747feda308c0132231"
+	var first [32]byte
+	for _, suite := range []string{"root", "race"} {
+		raw := profile(t, suite)
+		sum := sha256.Sum256(raw)
+		if suite == "race" && first == sum {
+			t.Fatal("repeated profile stream")
+		}
+		first = sum
+		rows, count := completions(t, suite, raw)
 		if count != want || len(slices.Compact(slices.Clone(rows))) != len(rows) {
 			t.Fatalf("%s: got %d names, expected %d unique completions", suite, count, want)
 		}
-		if suite == "root" {
-			first = rows
-		}
-		if suite == "race" && !slices.Equal(first, rows) {
-			t.Fatal("race inventory differs")
+		digest := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(rows, "\n")+"\n")))
+		if digest != inventory {
+			t.Fatalf("%s: unexpected test or package inventory %s", suite, digest)
 		}
 		for _, row := range rows {
 			fmt.Println("H7 result", suite, row)
 		}
-		fmt.Printf("H7 inventory %s %d %d %x\n", suite, count, len(rows)-count, sha256.Sum256([]byte(strings.Join(rows, "\n")+"\n")))
+		fmt.Println("H7 inventory", suite, count, len(rows)-count, digest)
 	}
+}
+
+// A successful parent cannot supply evidence for an unobserved child.
+func requirePasses(t *testing.T, suite string, raw []byte, pkg string, names []string) {
+	t.Helper()
+	got, _ := completions(t, suite, raw)
+	want := []string{pkg + "  pass"}
+	for _, name := range names {
+		want = append(want, pkg+" "+name+" pass")
+	}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("%s: incomplete or unexpected results %q", suite, got)
+	}
+}
+
+func TestSupplement(t *testing.T) {
+	const pkg = "github.com/stanimirivanov/registry-operations/docs/engineering-local/reporting/readiness/testdata"
+	names := []string{"TestInventory", "TestProof", "TestProof/original", "TestProof/identity", "TestProof/issuer", "TestProof/signature", "TestProof/restored"}
+	requirePasses(t, "supplement", profile(t, "supplement"), pkg, names)
+	fmt.Println("H7 supplement pass", names)
 }

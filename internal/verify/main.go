@@ -2,17 +2,21 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/stanimirivanov/registry-operations/internal/strictjson"
 )
 
 const module = "github.com/stanimirivanov/registry-operations/"
@@ -30,41 +34,67 @@ func evidence(input io.Reader) error {
 			remaining[result{module + pkg, test}] = "pass"
 		}
 	}
-	decoder := json.NewDecoder(input)
-	for {
-		var event struct{ Action, Package, Test string }
-		err := decoder.Decode(&event)
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return err
-		}
-		switch event.Action {
-		case "start", "run", "pause", "cont", "output", "bench":
+	// Keep scanning after a gap. A later known failure takes precedence,
+	// and a failing stream must still identify its missing completions.
+	var failures, gaps []string
+	scan := bufio.NewScanner(input)
+	for scan.Scan() {
+		var fields strictjson.Fields
+		var key result
+		var action string
+		if strictjson.Decode(scan.Bytes(), &fields) != nil || !fields.Read("Action", &action) {
+			gaps = append(gaps, "invalid test event")
 			continue
-		case "pass", "skip":
-			key := result{event.Package, event.Test}
-			want, ok := remaining[key]
-			if !ok {
-				return fmt.Errorf("unexpected or repeated result %s/%s", event.Package, event.Test)
-			}
-			if event.Action != want {
-				return fmt.Errorf("%s/%s: %s", event.Package, event.Test, event.Action)
-			}
-			delete(remaining, key)
-		default:
-			return fmt.Errorf("%s/%s: %s", event.Package, event.Test, event.Action)
 		}
+		// Build events can identify an import path instead of a test package.
+		if action == "build-fail" {
+			failures = append(failures, "build-fail")
+			continue
+		}
+		if !fields.Read("Package", &key.Package) || key.Package == "" || !fields.Optional("Test", &key.Test) ||
+			(fields["Test"] != nil && key.Test == "") || strings.ContainsAny(key.Package+key.Test, " \t\r\n") {
+			gaps = append(gaps, "invalid test event")
+			continue
+		}
+		want, ok := remaining[key]
+		switch action {
+		case "pause", "cont", "output", "bench":
+			continue
+		case "start", "run":
+			if !ok || (action == "start") != (key.Test == "") {
+				gaps = append(gaps, "unexpected test start")
+			}
+			continue
+		case "fail":
+			failures = append(failures, fmt.Sprintf("%s/%s: %s", key.Package, key.Test, action))
+		case "pass", "skip":
+			if !ok {
+				gaps = append(gaps, fmt.Sprintf("unexpected or repeated result %s/%s: %s", key.Package, key.Test, action))
+			} else if action != want {
+				gaps = append(gaps, fmt.Sprintf("%s/%s: %s", key.Package, key.Test, action))
+			}
+		default:
+			gaps = append(gaps, "invalid test event")
+			continue
+		}
+		delete(remaining, key)
+	}
+	if scan.Err() != nil {
+		gaps = append(gaps, "unreadable test stream")
 	}
 	for key := range remaining {
 		pkg := strings.TrimPrefix(key.Package, module)
 		if key.Test == "" {
-			return fmt.Errorf("missing package result %s", pkg)
+			gaps = append(gaps, "missing package result "+pkg)
+		} else {
+			gaps = append(gaps, "missing passing case "+pkg+"/"+key.Test)
 		}
-		return fmt.Errorf("missing passing case %s/%s", pkg, key.Test)
 	}
-	return nil
+	if len(failures)+len(gaps) == 0 {
+		return nil
+	}
+	slices.Sort(gaps)
+	return errors.New(strings.Join(append(failures, gaps...), "\n"))
 }
 
 func installed(binary string) error {

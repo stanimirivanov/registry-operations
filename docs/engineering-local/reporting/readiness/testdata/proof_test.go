@@ -48,7 +48,16 @@ func TestProof(t *testing.T) {
 	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatal(err)
 	}
-	doc["dsseEnvelope"].(map[string]any)["signatures"].([]any)[0].(map[string]any)["sig"] = "Zm9yZ2Vk"
+	envelope, _ := doc["dsseEnvelope"].(map[string]any)
+	signatures, _ := envelope["signatures"].([]any)
+	if len(signatures) != 1 {
+		t.Fatal("expected one fixture signature")
+	}
+	signature, ok := signatures[0].(map[string]any)
+	if !ok || signature["sig"] == nil {
+		t.Fatal("expected signed fixture")
+	}
+	signature["sig"] = "Zm9yZ2Vk"
 	changed, err := json.Marshal(doc)
 	if err != nil {
 		t.Fatal(err)

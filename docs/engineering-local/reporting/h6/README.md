@@ -25,6 +25,19 @@ The independent inventory and Cosign checks still run separately. If the
 suite changes, review the actual additions and removals against both
 inventories before updating either one.
 
+The verifier reads one Go JSON event per line within the Go scanner limit.
+It rejects duplicate or ambiguous fields and reports known failures before
+gaps, regardless of event order. H7 checks each suite against the [reviewed
+275 tests and eight package results](https://github.com/stanimirivanov/registry-operations/actions/runs/52797498475/job/163426274693).
+It compares the SHA-256 of sorted `package test action` lines with a final
+newline and an empty test field for packages. Normal and race captures must
+be distinct. The supplement must report the package, TestInventory,
+TestProof and all five proof children, including signature and restoration.
+
+If a profile command fails, the workflow keeps the failure and reports
+named failures, skips and unavailable captures without printing raw output.
+After a correction rerun the complete job on the new commit.
+
 ## Replay
 
 Use a fresh Linux amd64 checkout of the exact push SHA, Go 1.27.3 with cgo
