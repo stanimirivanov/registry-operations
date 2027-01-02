@@ -45,11 +45,14 @@ func TestInstalledRehearsal(t *testing.T) {
 		cmd.Env = []string{"TZ=UTC"}
 		out, err := cmd.Output()
 		files, e := os.ReadDir(store)
-		if (err == nil) != ok || e != nil || len(files) != count || ok != bytes.Contains(out, []byte("557e28af276cdf7e6e7ad90d8563b393ff37b4c265438d3f9d81e7c960c93181")) {
+		if (!ok && (len(out) != 0 || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1)) || (err == nil) != ok || e != nil || len(files) != count || ok != bytes.Contains(out, []byte("557e28af276cdf7e6e7ad90d8563b393ff37b4c265438d3f9d81e7c960c93181")) {
 			t.Fatal(mode, err, string(out), files, e)
 		}
 	}
 	run("recover", false, 0)
+	put("readback", append(read("readback"), 10))
+	run("stage", false, 0)
+	put("readback", read("readback"))
 	for _, field := range []string{"registry-operations", "31ac40bb", "201", "true", "candidate-read", "qualification-a"} {
 		put("access", bytes.Replace(access, []byte(field), []byte("0"), 1))
 		run("stage", false, 0)

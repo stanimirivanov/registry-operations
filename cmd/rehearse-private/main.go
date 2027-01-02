@@ -17,12 +17,16 @@ func private(path string) (*os.Root, error) {
 	if err != nil || resolved != path || !filepath.IsAbs(path) || path == "/" {
 		return nil, os.ErrInvalid
 	}
+	before, err := os.Lstat(path)
+	if err != nil || !before.IsDir() {
+		return nil, os.ErrInvalid
+	}
 	root, err := os.OpenRoot(path)
 	if err != nil {
 		return nil, err
 	}
 	info, err := root.Stat(".")
-	if err != nil || info.Mode() != os.ModeDir|0700 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
+	if err != nil || !os.SameFile(before, info) || info.Mode() != os.ModeDir|0700 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
 		root.Close()
 		return nil, os.ErrPermission
 	}
@@ -52,6 +56,7 @@ func run(args []string) bool {
 		Readback         promotion.Readback
 	}{result.RequestID(), result.Readback()}) == nil
 }
+
 func main() {
 	if !run(os.Args[1:]) {
 		fmt.Fprintln(os.Stderr, "rehearse-private stage|recover INPUTS SESSION refused. Preserve custody and discard partial output.")

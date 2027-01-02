@@ -100,8 +100,9 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           set -eu
-          install -d -m700 inputs session
+          cd "$(mktemp -d)"
+          mkdir -m700 inputs session
           install -m600 "$GITHUB_WORKSPACE/internal/promotion/testdata/"{access,readback}.json inputs/
-          ./rehearse stage "$PWD/inputs" "$PWD/session" > /dev/null
+          "$RUNNER_TEMP/rehearse" stage "$PWD/inputs" "$PWD/session" > /dev/null
           mv inputs/readback.json supplied.json
-          ./rehearse recover "$PWD/inputs" "$PWD/session"
+          "$RUNNER_TEMP/rehearse" recover "$PWD/inputs" "$PWD/session"
