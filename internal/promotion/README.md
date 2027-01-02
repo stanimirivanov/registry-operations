@@ -2,7 +2,7 @@
 
 [The example](testdata/complete.json) gives the [Operations verifier](https://github.com/stanimirivanov/registry-operations/issues/33)
 and [Perfeng acquisition owner](https://github.com/stanimirivanov/perfeng-deploy/issues/318)
-an internal v1 test case. It adds no CLI or registry access.
+an internal v1 test case. The [installed rehearsal](#stage-the-frozen-private-workflow-offline) has no registry access.
 
 ## What the caller trusts
 
@@ -136,3 +136,67 @@ The private D 0e12d017, hosted builder, actual grants and current public trust
 root remain unqualified. Perfeng #318 must independently enroll the private
 retained routes, read all four roles without candidate fallback and reject
 a changed role before acquisition. Keep #13 approval separate.
+
+## Stage the frozen private workflow offline
+
+Operations owns [the disabled job](../../.github/workflows/perfeng-promotion.yml)
+and its existing writer. The job checks out Operations Go sources at the
+event revision under the protected main guard. It has read-only repository
+access and no package write grant. Keep both dispatch routes disabled.
+No project build, project checkout, credentials or provider are needed.
+The separate Deploy reader runs outside the Operations job.
+
+Use Linux amd64, Go 1.27.3 and the reviewed module in go.sum. Build from
+the Operations root. Use an exclusively controlled local filesystem with
+stable ancestors, private directories (0700) and singly linked files (0600).
+Supply the independent reader built from perfeng-deploy 7920107 as an
+absolute path in READER. Run these commands in a disposable shell.
+
+```sh
+set -eu
+export GOWORK=off GOPROXY=off GOTOOLCHAIN=local
+go mod verify
+work=$(mktemp -d)
+go build -buildvcs=false -trimpath -o "$work/rehearse" ./cmd/rehearse-private
+mkdir -m700 "$work/inputs" "$work/session"
+install -m600 internal/promotion/testdata/access.json internal/promotion/testdata/readback.json "$work/inputs/"
+cd "$work"
+./rehearse stage "$PWD/inputs" "$PWD/session" > /dev/null
+mv inputs/readback.json supplied.json
+./rehearse recover "$PWD/inputs" "$PWD/session"
+"$READER" "$PWD/session"
+```
+
+Expect synthetic request 557e28af, inventory 4d10143b, readback 71/1
+and four checked roles. Original attempt unknown. Retain the five records
+independently of stdout. Recovery supplies no completion and cannot append.
+The installed test checks bytes, inodes and modification times across
+recovery. Exercise it with `go test -count=1 ./cmd/rehearse-private`.
+
+The embedded sample is the JSON Replay from session() at Operations
+6e8b4c1 under TZ=Europe/Sofia. It records the original timestamp offsets.
+The separately supplied readback is the canonical signed envelope from
+that session. Its public test seed grants no trust. Both paths pin the
+whole envelope. The verifier replays the exact synthetic D and proof pair.
+It cannot verify another producer or substitute for the Cosign tests.
+The access file records a hypothetical writer, enrollment revision,
+package IDs, visibility, sources and effective grants. Each inspection
+compares the exact bytes with the enrolled expectation before writing.
+These public fixtures model independent custody only on a disposable disk.
+
+On refusal discard partial stdout and preserve all evidence. Restore the
+reviewed input files from the same revision. For interrupted staging with
+no completion, repeat stage with the original input and same session.
+For a lost summary use recover. Escalate competing history, missing
+retained bytes, duplicate links or uncertain sync to Operations. Never
+overwrite the destination. Repeat controls in a fresh directory. Recovery
+proves visibility only. No power-loss durability claim. To withdraw this
+rehearsal revert its commits with both freezes intact. Keep the existing
+writer and the previous procedure at 6e8b4c1 under its original hold.
+
+Before replacement Operations still needs a separately approved private
+adapter, protected independent custody, current identity and grant checks,
+trust root and hosted proof for D 0e12d017. Infrastructure owns provider
+qualification in #226. Deploy must independently read that actual result
+and prove recovery before a separate Operations #13 decision and transfer.
+No installation, promotion, release or change to #315 approval follows.

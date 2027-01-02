@@ -18,6 +18,7 @@ import (
 const module = "github.com/stanimirivanov/registry-operations/"
 
 var required = map[string][]string{
+	"cmd/rehearse-private":       {"TestInstalledRehearsal"},
 	"cmd/registry-qualification": {"TestInstalledReplay/alias", "TestInstalledReplay/delete", "TestInstalledReplay/provision", "TestInstalledReplay/bootstrap"},
 	"internal/promotion":         {"TestRecordedGraph", "TestSecondPlatform", "TestOfflineCosign/verify-signature", "TestOfflineCosign/verify-issuer", "TestOfflineCosign/verify-identity", "TestOfflineResume", "TestOfflineHolds"},
 	"internal/strictjson":        {"TestDocumentEncoding"},

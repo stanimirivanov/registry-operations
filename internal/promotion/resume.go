@@ -41,12 +41,13 @@ func (r Request) Authority() Authority {
 // separate custody key. Completion is previously authenticated evidence for
 // replay, not an instruction to sign. Inspect must fail on ambiguous records.
 type Offline struct {
-	Replay     Replay
-	Verifier   Cosign
-	Store      *os.Root
-	Inspect    func() (Authority, error)
-	Key        ed25519.PublicKey
-	Completion SignedRecord
+	Replay           Replay
+	Verifier         Cosign
+	Store            *os.Root
+	Inspect          func() (Authority, error)
+	Key              ed25519.PublicKey
+	Completion       SignedRecord
+	completionDigest string // exact envelope when replaying a public test key
 }
 
 // Resume verifies all candidate roles, appends missing records exclusively
@@ -100,6 +101,12 @@ func (r Request) resume(ctx context.Context, s Offline, verify authenticator, ho
 	}
 	receipt := r.id + "-completion"
 	resolve := func(record SignedRecord) (Result, error) {
+		if s.completionDigest != "" {
+			encoded, err := json.Marshal(record)
+			if err != nil || hash(encoded) != s.completionDigest {
+				return zero, refused
+			}
+		}
 		result, err := r.Resolve(s.Key, func(string) ([]SignedRecord, error) { return []SignedRecord{record}, nil })
 		if err != nil || result.Readback().Evidence != r.expected.Selection.Inventory {
 			return zero, refused
@@ -185,6 +192,10 @@ func readRecord(root *os.Root, name string, max int) ([]byte, bool, error) {
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+		return nil, false, refused
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid != uint32(os.Getuid()) || stat.Nlink != 1 {
 		return nil, false, refused
 	}
 	b, err := io.ReadAll(io.LimitReader(f, int64(max)+1))
